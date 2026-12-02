@@ -28,6 +28,7 @@ EDINET の有価証券報告書は年1回なので、速報性はありません
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
+# Yahoo Finance や X 投稿も使う場合: pip install -r requirements-optional.txt
 ```
 
 Python 3.11 以上が必要です。

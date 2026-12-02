@@ -1,0 +1,4 @@
+# 任意: Yahoo Finance での試作と X への投稿を使う場合だけ
+#   pip install -r requirements-optional.txt
+yfinance>=0.2.50
+tweepy>=4.14
