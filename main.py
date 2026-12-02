@@ -123,6 +123,8 @@ def main() -> int:
     if missing:
         print(f"※ 株価が未入力の銘柄があります（{args.prices} に記入すると利回り・PER等を計算します）: "
               + ", ".join(missing))
+    for w in data.sanity_warnings(stocks):
+        print(f"⚠ 要確認 {w}")
     author = cfg.get("publish", {}).get("author", "作成者")
     credit_lines = data.credits(stocks, author)
     if any(s.source == "edinet" for s in stocks):

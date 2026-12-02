@@ -49,3 +49,22 @@ def test_posts_fit_x_limit():
 def test_x_weight():
     assert sns.x_weight("abc") == 3
     assert sns.x_weight("あいう") == 6
+
+
+def test_price_input_is_tolerant(tmp_path):
+    from screener.data import load_prices
+
+    p = tmp_path / "prices.csv"
+    p.write_text("ticker,price,date,source\n7203.T,3409. 0,2026-12-02,x\n8058.T,\"3,100\",2026-12-02,x\n"
+                 "9432.T,１６７．８,2026-12-02,x\n", encoding="utf-8")
+    pr = load_prices(p)
+    assert pr["7203.T"]["price"] == 3409.0 and pr["8058.T"]["price"] == 3100 and pr["9432.T"]["price"] == 167.8
+
+
+def test_sanity_warnings():
+    from screener.data import sanity_warnings
+
+    ok = StockData("A.T", name="正常", price=5000, eps=280, bps=4200)
+    bad = StockData("8766.T", name="桁違い", price=597.8, eps=279.35, bps=4235.02)
+    w = sanity_warnings([ok, bad])
+    assert len(w) == 1 and "8766.T" in w[0] and "PER 2.1倍" in w[0]

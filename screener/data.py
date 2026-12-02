@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import csv
 import math
+import re
+import unicodedata
 import time
 from dataclasses import dataclass, field, fields
 from datetime import date
@@ -108,7 +110,9 @@ def load_prices(path: str | Path) -> dict[str, dict]:
     lines = [l for l in p.read_text(encoding="utf-8").splitlines() if l.strip() and not l.lstrip().startswith("#")]
     out = {}
     for row in csv.DictReader(lines):
-        price = _num(row.get("price"))
+        # 「3409. 0」「3,409」「３４０９」のような入力ゆれを吸収
+        raw = unicodedata.normalize("NFKC", row.get("price") or "")
+        price = _num(re.sub(r"[\s,円]", "", raw))
         if row.get("ticker") and price:
             out[row["ticker"].strip()] = {"price": price, "date": (row.get("date") or "").strip(),
                                           "source": (row.get("source") or "").strip()}
@@ -141,6 +145,27 @@ def apply_overrides(stocks: list[StockData], watch: dict[str, str], ir: dict[str
         elif s.source == "edinet":
             missing.append(s.ticker)
     return missing
+
+
+def sanity_warnings(stocks: list[StockData]) -> list[str]:
+    """株価の入力ミスや分割の見落としを疑う組み合わせを洗い出す。"""
+    out = []
+    for s in stocks:
+        if not s.price:
+            continue
+        reasons = []
+        if s.per is not None and s.per < 4:
+            reasons.append(f"PER {s.per:.1f}倍")
+        if s.pbr is not None and s.pbr < 0.3:
+            reasons.append(f"PBR {s.pbr:.2f}倍")
+        if s.pbr is not None and s.pbr > 15:
+            reasons.append(f"PBR {s.pbr:.1f}倍")
+        if s.dividend_yield is not None and s.dividend_yield > 0.10:
+            reasons.append(f"配当利回り {s.dividend_yield:.1%}")
+        if reasons:
+            out.append(f"{s.ticker} {s.name}: 株価 {s.price:g}円 → {'・'.join(reasons)}。"
+                       "入力ミス（別の銘柄の値・桁違い）か、決算後の株式分割を確認してください")
+    return out
 
 
 def credits(stocks: list[StockData], author: str) -> list[str]:
