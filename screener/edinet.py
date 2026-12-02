@@ -52,6 +52,19 @@ class EdinetError(RuntimeError):
     pass
 
 
+class EdinetAuthError(EdinetError):
+    """API キーが無効（続けても全部失敗するので、すぐ止める）。"""
+
+    def __init__(self):
+        super().__init__("EDINET の API キーが無効です。キーを再発行した場合は、新しいキーを "
+                         "setx EDINET_API_KEY \"新しいキー\" で登録し、PowerShell を開き直してください。")
+
+
+def _check_auth(status) -> None:
+    if str(status) in ("401", "403"):
+        raise EdinetAuthError()
+
+
 class EdinetClient:
     def __init__(self, cache_dir: Path, api_key: str | None = None, sleep: float = 1.0):
         import requests
@@ -74,6 +87,7 @@ class EdinetClient:
                 time.sleep(5 * (retry + 1))
                 continue
             break
+        _check_auth(res.status_code)
         if res.status_code != 200:
             raise EdinetError(f"{path} {res.status_code}: {res.text[:200]}")
         return res
@@ -85,6 +99,8 @@ class EdinetClient:
             return json.loads(f.read_text(encoding="utf-8"))
         res = self._get("/documents.json", date=d.isoformat(), type=2)
         body = res.json()
+        # キーが無効でも HTTP 200 で {"StatusCode": 401, ...} が返ることがある（実際に確認）
+        _check_auth(body.get("StatusCode") or body.get("metadata", {}).get("status"))
         if "results" not in body:  # エラー時は metadata / StatusCode にメッセージが入る
             raise EdinetError(f"書類一覧の取得に失敗（{d}）: {str(body)[:200]}")
         f.write_text(json.dumps(body["results"], ensure_ascii=False), encoding="utf-8")
@@ -143,6 +159,8 @@ def find_annual_reports(client: EdinetClient, sec_codes: set[str], days: int = 4
             print(f"  EDINET 書類一覧を確認中… {d}")
         try:
             docs = client.documents(d)
+        except EdinetAuthError:
+            raise
         except EdinetError as e:
             if verbose:
                 print(f"  {e}")
@@ -334,6 +352,13 @@ def fetch_all(client: EdinetClient, tickers: list[str], code_list: dict[str, dic
             continue
         try:
             facts = parse_csv_zip(client.csv_zip(doc["docID"]))
+        except EdinetAuthError:
+            raise
+        except Exception as e:
+            if verbose:
+                print(f"[{i}/{len(secs)}] {tk} 取得失敗: {e}")
+            continue
+        try:
             s = build_stock(tk, doc, facts, code_list.get(sec))
             stocks.append(s)
             events += detect_events(s, doc, since)

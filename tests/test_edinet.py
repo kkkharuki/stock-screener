@@ -153,3 +153,20 @@ def test_missing_price_is_reported():
 
     s = build_stock("9999.T", DOC, parse_csv_zip(make_zip(JGAAP_ROWS)), None)
     assert data.apply_overrides([s], {}, {}, {}) == ["9999.T"]
+
+
+def test_auth_error_stops_scan():
+    import pytest
+
+    from screener import edinet
+
+    class BadKey:
+        calls = 0
+
+        def documents(self, d):
+            BadKey.calls += 1
+            edinet._check_auth(401)
+
+    with pytest.raises(edinet.EdinetAuthError):
+        edinet.find_annual_reports(BadKey(), {"99990"}, days=400, verbose=False)
+    assert BadKey.calls == 1  # 400日分を回り続けない

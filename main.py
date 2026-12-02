@@ -101,7 +101,11 @@ def main() -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     watch = data.read_watchlist(args.watchlist)
 
-    stocks, events, calendar = load_stocks(args, cfg, watch)
+    try:
+        stocks, events, calendar = load_stocks(args, cfg, watch)
+    except RuntimeError as e:  # API キー未設定・無効など
+        print(f"エラー: {e}", file=sys.stderr)
+        return 1
     if not stocks:
         print("データがありません", file=sys.stderr)
         return 1
