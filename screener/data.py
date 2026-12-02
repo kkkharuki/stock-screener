@@ -1,0 +1,176 @@
+"""株価・財務データの取得。
+
+- fetch_yfinance(): Yahoo Finance から取得（要インターネット接続）
+- load_csv():       CSV から読み込み（オフライン検証・他データソースからの取り込み用）
+
+どちらも同じ形の StockData を返すので、評価ロジックはデータ元を気にしなくてよい。
+"""
+from __future__ import annotations
+
+import csv
+import math
+import time
+from dataclasses import dataclass, field, fields
+from datetime import date
+from pathlib import Path
+
+
+@dataclass
+class StockData:
+    ticker: str
+    name: str = ""
+    sector: str = ""
+    price: float | None = None
+    market_cap: float | None = None
+    eps: float | None = None              # 1株利益（実績）
+    forward_eps: float | None = None      # 1株利益（予想）
+    bps: float | None = None              # 1株純資産
+    roe: float | None = None              # 0.10 = 10%
+    operating_margin: float | None = None
+    earnings_growth: float | None = None
+    debt_to_equity: float | None = None   # % 表記（100 = 負債と自己資本が同額）
+    dividend_per_share: float | None = None
+    payout_ratio: float | None = None     # 0.40 = 40%
+    ev_to_ebitda: float | None = None
+    # 年ごとの1株配当 {年: 配当}（減配チェック・増配率計算用）
+    dividend_history: dict[int, float] = field(default_factory=dict)
+
+    # ---- 派生指標 ----
+    @property
+    def per(self) -> float | None:
+        if self.price and self.eps and self.eps > 0:
+            return self.price / self.eps
+        return None
+
+    @property
+    def pbr(self) -> float | None:
+        if self.price and self.bps and self.bps > 0:
+            return self.price / self.bps
+        return None
+
+    @property
+    def dividend_yield(self) -> float | None:
+        if self.price and self.dividend_per_share is not None:
+            return self.dividend_per_share / self.price
+        return None
+
+
+def _num(v) -> float | None:
+    if v is None or v == "":
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return None if math.isnan(f) or math.isinf(f) else f
+
+
+def read_watchlist(path: str | Path) -> dict[str, str]:
+    """{銘柄コード: 表示名} を返す。表示名は行末コメント（無ければ空文字）。"""
+    tickers: dict[str, str] = {}
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        code, _, comment = line.partition("#")
+        code = code.strip()
+        if code:
+            tickers[code] = comment.strip()
+    return tickers
+
+
+# ---------------------------------------------------------------- yfinance
+def _annual_dividends(divs) -> dict[int, float]:
+    """配当の明細を年単位に合計。今年はまだ確定していないので除外する。"""
+    if divs is None or len(divs) == 0:
+        return {}
+    this_year = date.today().year
+    out: dict[int, float] = {}
+    for ts, amount in divs.items():
+        y = ts.year
+        if y >= this_year:
+            continue
+        out[y] = out.get(y, 0.0) + float(amount)
+    return dict(sorted(out.items()))
+
+
+def fetch_one(ticker: str) -> StockData:
+    import yfinance as yf
+
+    t = yf.Ticker(ticker)
+    info = t.info or {}
+    price = _num(info.get("currentPrice")) or _num(info.get("regularMarketPrice"))
+
+    # 配当: yfinance の dividendYield は版によって単位が変わるため、
+    # 1株配当 ÷ 株価 で自前計算する
+    dps = _num(info.get("dividendRate")) or _num(info.get("trailingAnnualDividendRate"))
+
+    try:
+        history = _annual_dividends(t.dividends)
+    except Exception:
+        history = {}
+
+    return StockData(
+        ticker=ticker,
+        name=info.get("longName") or info.get("shortName") or ticker,
+        sector=info.get("sector") or "",
+        price=price,
+        market_cap=_num(info.get("marketCap")),
+        eps=_num(info.get("trailingEps")),
+        forward_eps=_num(info.get("forwardEps")),
+        bps=_num(info.get("bookValue")),
+        roe=_num(info.get("returnOnEquity")),
+        operating_margin=_num(info.get("operatingMargins")),
+        earnings_growth=_num(info.get("earningsGrowth")),
+        debt_to_equity=_num(info.get("debtToEquity")),
+        dividend_per_share=dps,
+        payout_ratio=_num(info.get("payoutRatio")),
+        ev_to_ebitda=_num(info.get("enterpriseToEbitda")),
+        dividend_history=history,
+    )
+
+
+def fetch_yfinance(tickers: list[str], sleep: float = 0.5, verbose: bool = True) -> list[StockData]:
+    results = []
+    for i, tk in enumerate(tickers, 1):
+        try:
+            sd = fetch_one(tk)
+            if sd.price is None:
+                raise ValueError("株価が取得できませんでした")
+            results.append(sd)
+            if verbose:
+                print(f"[{i}/{len(tickers)}] {tk} {sd.name} OK")
+        except Exception as e:  # 1銘柄の失敗で全体を止めない
+            if verbose:
+                print(f"[{i}/{len(tickers)}] {tk} 取得失敗: {e}")
+        time.sleep(sleep)  # アクセス過多でブロックされないように
+    return results
+
+
+# ---------------------------------------------------------------- CSV
+# dividend_history 列は "2021:100;2022:110;2023:120" 形式
+def load_csv(path: str | Path) -> list[StockData]:
+    numeric = {f.name for f in fields(StockData)} - {"ticker", "name", "sector", "dividend_history"}
+    out = []
+    with open(path, encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            kw = {"ticker": row["ticker"], "name": row.get("name", ""), "sector": row.get("sector", "")}
+            for k in numeric:
+                kw[k] = _num(row.get(k))
+            hist = {}
+            for part in (row.get("dividend_history") or "").split(";"):
+                if ":" in part:
+                    y, v = part.split(":")
+                    hist[int(y)] = float(v)
+            kw["dividend_history"] = hist
+            out.append(StockData(**kw))
+    return out
+
+
+def save_csv(stocks: list[StockData], path: str | Path) -> None:
+    """取得したデータを保存（毎回APIを叩かずに再分析できる）。"""
+    names = [f.name for f in fields(StockData)]
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=names)
+        w.writeheader()
+        for s in stocks:
+            row = {n: getattr(s, n) for n in names}
+            row["dividend_history"] = ";".join(f"{y}:{v:g}" for y, v in s.dividend_history.items())
+            w.writerow(row)

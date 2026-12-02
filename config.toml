@@ -1,0 +1,36 @@
+# スクリーニングの基準値。好みに合わせて調整してください。
+
+[valuation]
+# 株主資本コスト（投資家が求める期待リターン）。日本株なら 7〜9% が目安
+cost_of_equity = 0.08
+# 理論株価の計算で使う ROE の上限（一時的な高ROEで過大評価しないため）
+roe_cap = 0.20
+# 割安と判定する安全域（理論株価が株価より何%上か）
+min_margin_of_safety = 0.20
+# PER / PBR の採点レンジ（low 以下で満点、high 以上で0点）
+per_low = 6.0
+per_high = 25.0
+pbr_low = 0.5
+pbr_high = 2.5
+
+[value_trap]
+# 「安いのには理由がある」銘柄を警告する基準
+min_roe = 0.05
+max_debt_to_equity = 200.0   # yfinance の debtToEquity は % 表記
+min_earnings_growth = -0.20
+
+[nisa]
+# 配当利回りのスイートスポット（この範囲で満点）
+yield_sweet_low = 0.035
+yield_sweet_high = 0.055
+# これを超える利回りは減配リスクとして減点
+yield_danger = 0.07
+# 配当性向のスイートスポット
+payout_sweet_low = 0.30
+payout_sweet_high = 0.60
+payout_danger = 0.90
+# NISA推奨とみなす最低スコア
+min_score = 60
+
+[output]
+top_n = 10
