@@ -39,6 +39,7 @@ class StockData:
     price_source: str = ""                # 株価の出典（手入力の場合）
     doc_id: str = ""                      # EDINET の書類管理番号（出典表記用）
     fy_end: str = ""                      # 財務データの決算期末
+    data_notes: str = ""                  # データ上の注意（配当合計が不明 など）
     # 年ごとの1株配当 {年: 配当}（減配チェック・増配率計算用）
     dividend_history: dict[int, float] = field(default_factory=dict)
 
@@ -127,6 +128,7 @@ def apply_overrides(stocks: list[StockData], watch: dict[str, str], ir: dict[str
         # 決算短信の会社予想（EDINET の有報には予想が無いため、IR資料を見て手入力）
         if _num(note.get("dividend_forecast")) is not None:
             s.dividend_per_share = _num(note["dividend_forecast"])
+            s.data_notes = ""
         if _num(note.get("eps_forecast")) is not None:
             s.forward_eps = _num(note["eps_forecast"])
         if note.get("dividend_forecast") is not None or note.get("eps_forecast") is not None:
@@ -232,7 +234,7 @@ def fetch_yfinance(tickers: list[str], sleep: float = 0.5, verbose: bool = True)
 # ---------------------------------------------------------------- CSV
 # dividend_history 列は "2021:100;2022:110;2023:120" 形式
 def load_csv(path: str | Path) -> list[StockData]:
-    text_cols = {"ticker", "name", "sector", "ir_policy", "as_of", "source", "price_source", "doc_id", "fy_end"}
+    text_cols = {"ticker", "name", "sector", "ir_policy", "as_of", "source", "price_source", "doc_id", "fy_end", "data_notes"}
     numeric = {f.name for f in fields(StockData)} - text_cols - {"dividend_history"}
     out = []
     with open(path, encoding="utf-8") as f:

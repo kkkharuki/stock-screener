@@ -170,3 +170,26 @@ def test_auth_error_stops_scan():
     with pytest.raises(edinet.EdinetAuthError):
         edinet.find_annual_reports(BadKey(), {"99990"}, days=400, verbose=False)
     assert BadKey.calls == 1  # 400日分を回り続けない
+
+
+def test_dash_values_are_not_zero():
+    # 日本製鉄のように期中分割で年間配当が「－」、ソニーのように ROE が「－」のケース
+    rows = [
+        (jp("BasicEarningsLossPerShare"), "CurrentYearDuration", "-54.7"),
+        (jp("NetAssetsPerShare"), "CurrentYearInstant", "1374"),
+        (jp("RateOfReturnOnEquity"), "CurrentYearDuration", "-"),
+        (jp("DividendPaidPerShare"), "CurrentYearDuration_NonConsolidatedMember", "-"),
+        (jp("InterimDividendPaidPerShare"), "CurrentYearDuration_NonConsolidatedMember", "60"),
+        (jp("DividendPaidPerShare"), "Prior1YearDuration_NonConsolidatedMember", "160"),
+    ]
+    s = build_stock("5401.T", DOC, parse_csv_zip(make_zip(rows)), None)
+    assert s.dividend_per_share is None           # 0円（無配）と誤判定しない
+    assert 2026 not in s.dividend_history          # 減配としても数えない
+    assert "中間配当 60円" in s.data_notes
+    assert abs(s.roe - (-54.7 / 1374)) < 1e-9      # ROE は EPS÷BPS で補う
+
+
+def test_real_zero_dividend_stays_zero():
+    rows = [(jp("DividendPaidPerShare"), "CurrentYearDuration_NonConsolidatedMember", "-")]
+    s = build_stock("9999.T", DOC, parse_csv_zip(make_zip(rows)), None)
+    assert s.dividend_per_share == 0.0 and s.data_notes == ""

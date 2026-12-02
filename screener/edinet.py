@@ -235,6 +235,7 @@ ELEMENTS = {
                      "RatioOfOwnersEquityToGrossAssetsJMISSummaryOfBusinessResults",
                      "EquityToAssetRatioSummaryOfBusinessResults"],
     "dps": ["DividendPaidPerShareSummaryOfBusinessResults"],
+    "interim_dps": ["InterimDividendPaidPerShareSummaryOfBusinessResults"],
     "payout": ["PayoutRatioSummaryOfBusinessResults"],
     "shares": ["TotalNumberOfIssuedSharesSummaryOfBusinessResults"],
 }
@@ -287,7 +288,16 @@ def build_stock(ticker: str, doc: dict, facts: list[Fact], code_info: dict | Non
 
     eps, bps, roe = series(facts, "eps"), series(facts, "bps"), series(facts, "roe")
     eqr, dps, payout = series(facts, "equity_ratio"), series(facts, "dps"), series(facts, "payout")
+    interim = series(facts, "interim_dps")
     adj = split_factors(series(facts, "shares"))
+
+    # 有報では「－」が 0 として記録される。比率がちょうど 0 なのは「記載なし（－）」とみなす
+    roe = {k: v for k, v in roe.items() if v != 0}
+    payout = {k: v for k, v in payout.items() if v != 0}
+    # 年間配当が「－」(=0) なのに中間配当がある → 期中の株式分割などで合計を記載していないケース
+    unknown_dps = {k for k, v in dps.items() if v == 0 and interim.get(k, 0) > 0}
+    for k in unknown_dps:
+        del dps[k]
 
     s = StockData(ticker=ticker, source="edinet")
     s.name = ((code_info or {}).get("name") or doc.get("filerName", "")).replace("株式会社", "").strip()
@@ -300,6 +310,9 @@ def build_stock(ticker: str, doc: dict, facts: list[Fact], code_info: dict | Non
         s.roe = s.eps / s.bps
     s.equity_ratio = _ratio(eqr.get(0))
     s.dividend_per_share = dps.get(0)
+    if 0 in unknown_dps:
+        s.data_notes = (f"年間配当の合計が有報に記載なし（期中の株式分割など。中間配当 {interim[0]:g}円）"
+                        "→ ir_notes.toml に dividend_forecast を入力")
     s.payout_ratio = _ratio(payout.get(0))
     if s.payout_ratio is None and s.dividend_per_share is not None and s.eps and s.eps > 0:
         s.payout_ratio = s.dividend_per_share / s.eps

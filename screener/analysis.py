@@ -127,9 +127,14 @@ def evaluate_nisa(s: StockData, cfg: dict, r: Result) -> None:
     p = s.payout_ratio
 
     # 配当利回り（30点）: スイートスポットで満点、高すぎは減配リスクで減点
+    if s.data_notes:
+        r.nisa_notes.append(s.data_notes)
     if y is None or y <= 0:
         y_score = 0
-        r.nisa_notes.append("無配")
+        if s.dividend_per_share == 0:
+            r.nisa_notes.append("無配")
+        elif not s.data_notes and s.price:
+            r.nisa_notes.append("配当データなし")
     elif y < n["yield_sweet_low"]:
         y_score = _linear(y, n["yield_sweet_low"], 0.01)
     elif y <= n["yield_sweet_high"]:
