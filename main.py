@@ -30,6 +30,8 @@ from pathlib import Path
 from screener import analysis, data, report, sns
 
 ROOT = Path(__file__).parent
+# 利用規約上、個人の投資判断にしか使えないデータ元
+PRIVATE_ONLY_SOURCES = {"jquants", "yfinance"}
 
 
 def load_stocks(args, cfg, watch) -> tuple[list[data.StockData], list, list[dict]]:
@@ -90,6 +92,14 @@ def main() -> int:
     if not stocks:
         print("データがありません", file=sys.stderr)
         return 1
+
+    # 規約で公開利用が認められていないデータ元からは、ネタ帳・SNS投稿を作らない
+    restricted = sorted({s.source for s in stocks} & PRIVATE_ONLY_SOURCES)
+    if (args.plan or args.sns) and restricted:
+        print(f"エラー: {', '.join(restricted)} のデータは利用規約上、個人の投資判断専用です。\n"
+              "動画・SNS 向けの出力（--plan / --sns）には使えません。"
+              "ランキング（report.md）は自分の調査用としてご利用ください。", file=sys.stderr)
+        return 2
 
     # 表示名（ウォッチリストの日本語名）と IR メモを反映
     ir = data.load_ir_notes(args.ir_notes)

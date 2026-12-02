@@ -35,6 +35,7 @@ class StockData:
     equity_ratio: float | None = None     # 自己資本比率 0.45 = 45%（J-Quants で取得）
     ir_policy: str = ""                   # IRの配当方針メモ（data/ir_notes.toml から）
     as_of: str = ""                       # データの日付（株価の日付）
+    source: str = ""                      # データの取得元（jquants / yfinance / edinet など）
     # 年ごとの1株配当 {年: 配当}（減配チェック・増配率計算用）
     dividend_history: dict[int, float] = field(default_factory=dict)
 
@@ -129,6 +130,7 @@ def fetch_one(ticker: str) -> StockData:
     return StockData(
         ticker=ticker,
         as_of=date.today().isoformat(),
+        source="yfinance",
         name=info.get("longName") or info.get("shortName") or ticker,
         sector=info.get("sector") or "",
         price=price,
@@ -167,7 +169,7 @@ def fetch_yfinance(tickers: list[str], sleep: float = 0.5, verbose: bool = True)
 # ---------------------------------------------------------------- CSV
 # dividend_history 列は "2021:100;2022:110;2023:120" 形式
 def load_csv(path: str | Path) -> list[StockData]:
-    text_cols = {"ticker", "name", "sector", "ir_policy", "as_of"}
+    text_cols = {"ticker", "name", "sector", "ir_policy", "as_of", "source"}
     numeric = {f.name for f in fields(StockData)} - text_cols - {"dividend_history"}
     out = []
     with open(path, encoding="utf-8") as f:

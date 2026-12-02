@@ -9,7 +9,9 @@
   /fins/summary         決算短信サマリー（EPS・BPS・配当・業績予想 など）
   /fins/earnings-date   決算発表予定日
 
-注意: 無料プランはデータが遅れて提供されます。動画では「〇月〇日時点のデータ」と明記してください。
+【重要】J-Quants の個人向けプランは「個人の投資判断」専用です。取得データの表示、分析結果の
+継続的な配信、生成AIに入力した結果の公開はできません。動画・SNS用には使わないでください
+（main.py は J-Quants 由来のデータで --plan / --sns を実行するとエラーにします）。
 """
 from __future__ import annotations
 
@@ -147,7 +149,7 @@ def build_stock(ticker: str, master: dict | None, bars: list[dict], summaries: l
     rows = _sorted(summaries)
     fy_rows = [r for r in rows if r.get("CurPerType") == "FY" and _num(r.get("EPS")) is not None]
 
-    s = StockData(ticker=ticker)
+    s = StockData(ticker=ticker, source="jquants")
     if master:
         s.name = master.get("CoName", "")
         s.sector = master.get("S33Nm", "")
