@@ -40,6 +40,13 @@ def _fit(header: str, rows: list[str], footer: str, limit: int = X_LIMIT) -> str
     return "\n".join([header, footer])
 
 
+SOURCE_NOTE = ""  # main から設定（例 "出典:EDINETを加工"）
+
+
+def _footer(tags: str) -> str:
+    return "\n".join(x for x in (tags, SOURCE_NOTE, DISCLAIMER) if x)
+
+
 def build_value_post(results: list[Result], n: int = 5) -> str | None:
     picks = rank_value(results, n)
     if not picks:
@@ -48,7 +55,7 @@ def build_value_post(results: list[Result], n: int = 5) -> str | None:
             if r.stock.per and r.stock.pbr else f"{CIRCLED[i]}{_short(r)} 割安度+{r.margin_of_safety:.0%}"
             for i, r in enumerate(picks)]
     return _fit(f"【割安株スクリーニング {date.today():%m/%d}】\n理論株価より安い銘柄",
-                rows, f"#日本株 #割安株\n{DISCLAIMER}")
+                rows, _footer("#日本株 #割安株"))
 
 
 def build_nisa_post(results: list[Result], n: int = 5) -> str | None:
@@ -65,7 +72,7 @@ def build_nisa_post(results: list[Result], n: int = 5) -> str | None:
             line += " 減配なし"
         rows.append(line)
     return _fit(f"【NISA向け高配当株 {date.today():%m/%d}】\n利回り・配当性向・減配履歴で採点",
-                rows, f"#新NISA #高配当株\n{DISCLAIMER}")
+                rows, _footer("#新NISA #高配当株"))
 
 
 def build_detail_post(r: Result) -> str:

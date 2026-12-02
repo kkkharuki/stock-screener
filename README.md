@@ -7,17 +7,20 @@
 3. **ショート動画のネタ帳**: 増配・減配・業績修正・決算予定・YouTube のトレンドから企画案を優先度順に
 4. **X 投稿文**
 
-## データの取り先
+## データの取り先と使い分け
 
-| 役割 | 取り先 | 必要なもの |
+| 用途 | 取り先 | 公開（動画・SNS）に使えるか |
 |---|---|---|
-| 株価・財務・配当・決算予定 | **J-Quants API V2**（日本取引所グループ公式） | `JQUANTS_API_KEY` |
-| 増配・減配・業績修正の検出 | J-Quants の決算短信データ（予想の変化を自動で比較） | 同上 |
-| 会社の配当方針 | 各社 IR ページ → `data/ir_notes.toml` に手で記入 | なし |
-| 視聴者の関心 | **YouTube Data API v3**（公式） | `YOUTUBE_API_KEY`（無くても動く） |
-| 試作用 | Yahoo Finance（非公式・個人利用向け） | なし |
+| 財務・配当（5期分） | **EDINET API**（金融庁・有価証券報告書） | ○ 出典と「加工した旨」を書けば商用利用可（PDL1.0） |
+| 株価 | **自分で調べて `data/prices.csv` に記入** | 日付と確認先を明記 |
+| 配当方針・会社予想 | 各社 IR 資料・決算短信 → `data/ir_notes.toml` に記入 | 出典付きで紹介 |
+| 視聴者の関心 | YouTube Data API v3（企画づくりにだけ使う） | － |
+| 自分の投資判断用 | J-Quants / Yahoo Finance | **×** 規約上、個人の投資判断専用 |
 
-株式分割をまたいだ配当や EPS は、株価データの分割係数で自動補正します（分割を減配と誤判定しないため）。
+J-Quants と Yahoo Finance のデータで動画・SNS 向けの出力（`--plan` / `--sns`）を実行すると、エラーで止まります。
+
+EDINET の有価証券報告書は年1回なので、速報性はありません。決算短信の新しい予想は、`ir_notes.toml` に手で入れてください。
+株式分割による見かけの減配は、発行済株式数の変化から推定して補正します。
 
 ## セットアップ
 
@@ -31,40 +34,41 @@ Python 3.11 以上が必要です。
 
 ### API キーの準備
 
-1. **J-Quants**: https://jpx-jquants.com/ で登録 → ダッシュボードで API キーを発行
-   - 無料プランはデータが遅れて届きます。速報性が必要になったら有料プランを検討
-   - 料金・取得できるデータ・利用規約（特に**動画など公開コンテンツでの利用・再配布**）は登録時に必ず確認
-2. **YouTube Data API**（任意）: Google Cloud Console でプロジェクトを作成 →「YouTube Data API v3」を有効化 → API キーを作成
-   - 無料。1日 10,000 ユニットまで（キーワード1つで約101ユニット）
+1. **EDINET**（必須）: https://api.edinet-fsa.go.jp/ で API キーを登録（無料）
+2. **YouTube Data API**（任意）: Google Cloud Console で「YouTube Data API v3」を有効化 → API キーを作成（無料・1日10,000ユニット）
+3. **J-Quants**（任意・自分の投資判断用）: https://jpx-jquants.com/ でキーを発行
 
 ```bash
-export JQUANTS_API_KEY=...
+export EDINET_API_KEY=...
 export YOUTUBE_API_KEY=...
 ```
 
-キーはコードや Git に書かないでください（`.env` は `.gitignore` 済み）。
+キーはコードや Git に書かないでください。`config.toml` の `[publish] author` に、出典表記に載せるチャンネル名を入れてください。
 
-## 使い方
+## 使い方（毎週の流れ）
 
 ```bash
-# 1. J-Quants から取得 → 分析 → ネタ帳（毎週これを実行）
-python main.py --source jquants --plan
+# 1. EDINET から取得（初回は過去400日分の書類一覧を1秒間隔で確認するため約7分。2回目以降は数十秒）
+python main.py --source edinet
 
-# 2. 保存済みデータで再分析（config.toml を調整するとき。API を使わない）
+# 2. 気になる銘柄の株価を自分で調べて data/prices.csv に記入
+#    会社予想を使いたい銘柄は data/ir_notes.toml に記入
+
+# 3. 株価を反映して再分析 → ネタ帳
 python main.py --csv output/data.csv --plan
 
-# 3. X 投稿文の確認 / 投稿
-python main.py --csv output/data.csv --sns --details
-python main.py --csv output/data.csv --sns --post
+# 4.（任意）X 投稿文
+python main.py --csv output/data.csv --sns
 ```
 
 架空データでの動作確認: `python main.py --csv data/sample.csv --plan`
 
 出力（`output/`）:
-- `content_plan.md` … **ショート動画のネタ帳**（企画案・冒頭のひとこと・伝える数字・公開前チェックリスト）
+- `content_plan.md` … **ショート動画のネタ帳**（企画案・伝える数字・**出典表記**・使った有報の書類管理番号・公開前チェックリスト）
 - `report.md` … 割安株・高配当株ランキング
 - `results.csv` … 全銘柄の指標とスコア（Excel で開けます）
-- `data.csv` / `events.json` / `calendar.json` … 取得した生データ
+- `data.csv` / `events.json` … 取得した生データ
+- `edinet_cache/` … EDINET のキャッシュ（同じ書類を何度も取りに行かないため）
 
 調べる銘柄は `data/watchlist.txt` に追加してください（`# 社名` が表示名になります）。
 
@@ -72,7 +76,7 @@ python main.py --csv output/data.csv --sns --post
 
 | 企画 | 基本の優先度 |
 |---|---:|
-| 増配（予想の引き上げ） | 9 |
+| 増配（有報で前期より配当が増加） | 9 |
 | 減配 | 8 |
 | 業績の上方・下方修正 | 7 |
 | NISA 高配当株 TOP3 | 6 |

@@ -60,7 +60,7 @@ def _event_ideas(events: list[Event], res: dict[str, Result]) -> list[Idea]:
         if e.kind == "決算発表":
             continue
         r = res.get(e.ticker)
-        name = e.name
+        name = r.stock.name if r else e.name
         pts = [f"{e.date} 発表: {e.detail}"] + (_stock_points(r) if r else [])
         y = f"利回り{r.stock.dividend_yield:.1%}" if r and r.stock.dividend_yield else ""
         if e.kind in ("増配", "増配予想"):
@@ -79,8 +79,9 @@ def _event_ideas(events: list[Event], res: dict[str, Result]) -> list[Idea]:
             title = f"{name}が下方修正 配当は大丈夫？"
             hook = f"{name}が今期の利益見通しを引き下げました。"
             kw = f"{name} 株"
-        ideas.append(Idea(title, hook, pts, kw, e.priority,
-                          [f"TDnet で {code(e.ticker)} の開示原文を確認（{TDNET_URL}）"]))
+        src = (f"EDINET で有価証券報告書（{r.stock.doc_id}）の原文を確認" if r and r.stock.doc_id
+               else f"TDnet で {code(e.ticker)} の開示原文を確認（{TDNET_URL}）")
+        ideas.append(Idea(title, hook, pts, kw, e.priority, [src]))
     return ideas
 
 
@@ -156,7 +157,7 @@ def trend_keywords(results: list[Result], cfg: dict, max_stocks: int = 5) -> lis
 
 
 def write_plan(path, ideas: list[Idea], events: list[Event], calendar: list[dict],
-               trends: list[Trend], results: list[Result]) -> None:
+               trends: list[Trend], results: list[Result], credit_lines: list[str] | None = None) -> None:
     as_of = max((r.stock.as_of for r in results if r.stock.as_of), default="")
     L = [f"# ショート動画ネタ帳（{date.today():%Y-%m-%d} 作成）", "",
          f"**データ時点: {as_of or '不明'}**（動画内で必ず表示する）", ""]
@@ -179,8 +180,9 @@ def write_plan(path, ideas: list[Idea], events: list[Event], calendar: list[dict
 
     if events:
         L += ["## 開示イベント", "", "| 日付 | 銘柄 | 種類 | 内容 |", "|---|---|---|---|"]
+        names = {r.stock.ticker: r.stock.name for r in results}
         for e in sorted(events, key=lambda e: e.date, reverse=True):
-            L.append(f"| {e.date} | {e.name}({code(e.ticker)}) | {e.kind} | {e.detail} |")
+            L.append(f"| {e.date} | {names.get(e.ticker, e.name)}({code(e.ticker)}) | {e.kind} | {e.detail} |")
         L.append("")
 
     if calendar:
@@ -191,9 +193,18 @@ def write_plan(path, ideas: list[Idea], events: list[Event], calendar: list[dict
             L.append(f"- {c.get('SchDate') or '未定'} {c.get('CoName', '')}（{c.get('FQName', '')}）")
         L.append("")
 
+    if credit_lines:
+        L += ["## 出典表記（動画の概要欄・画面に載せる）", "", *[f"- {c}" for c in credit_lines], ""]
+        docs = [r.stock for r in results if r.stock.doc_id]
+        if docs:
+            L += ["使った有価証券報告書（EDINET で書類管理番号を検索すると原文を確認できます）:", ""]
+            L += [f"- {s.name}: {s.doc_id}（{s.fy_end} 期）" for s in docs]
+            L.append("")
+
     L += ["## 公開前チェックリスト", "",
           "- [ ] 数字を TDnet / 会社IR の原文で確認した",
           "- [ ] 「データ時点」を画面に表示した",
+          "- [ ] 出典表記（EDINET をもとに作成した旨・株価の確認先）を概要欄と画面に載せた",
           "- [ ] 「買い」「必ず上がる」等の断定をしていない（紹介・解説の形にした）",
           "- [ ] 「投資助言ではありません。投資は自己責任で」を表示した",
           "- [ ] 自分が保有している銘柄なら、保有していると明示した",

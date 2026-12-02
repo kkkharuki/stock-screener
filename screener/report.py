@@ -48,7 +48,7 @@ def write_csv(results: list[Result], path: Path) -> None:
             ])
 
 
-def write_markdown(results: list[Result], cfg: dict, path: Path) -> None:
+def write_markdown(results: list[Result], cfg: dict, path: Path, credit_lines: list[str] | None = None) -> None:
     top = cfg["output"]["top_n"]
     lines = [f"# 株式スクリーニング結果 ({date.today():%Y-%m-%d})", "",
              f"対象 {len(results)} 銘柄", "",
@@ -70,5 +70,6 @@ def write_markdown(results: list[Result], cfg: dict, path: Path) -> None:
                      f"{r.nisa_score} | {' / '.join(r.nisa_notes)} |")
     lines += ["", "---",
               "理論株価 = (残余利益モデル: BPS×ROE÷資本コスト) と (グレアム数: √(22.5×EPS×BPS)) の平均。",
-              "本レポートは機械的なスクリーニング結果であり、投資判断はご自身の責任で行ってください。"]
+              "本レポートは機械的なスクリーニング結果であり、投資判断はご自身の責任で行ってください。",
+              *(credit_lines or [])]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")

@@ -36,6 +36,9 @@ class StockData:
     ir_policy: str = ""                   # IRの配当方針メモ（data/ir_notes.toml から）
     as_of: str = ""                       # データの日付（株価の日付）
     source: str = ""                      # データの取得元（jquants / yfinance / edinet など）
+    price_source: str = ""                # 株価の出典（手入力の場合）
+    doc_id: str = ""                      # EDINET の書類管理番号（出典表記用）
+    fy_end: str = ""                      # 財務データの決算期末
     # 年ごとの1株配当 {年: 配当}（減配チェック・増配率計算用）
     dividend_history: dict[int, float] = field(default_factory=dict)
 
@@ -94,6 +97,66 @@ def load_ir_notes(path: str | Path) -> dict[str, dict]:
     if not p.exists():
         return {}
     return {str(k): v for k, v in tomllib.loads(p.read_text(encoding="utf-8")).items()}
+
+
+def load_prices(path: str | Path) -> dict[str, dict]:
+    """data/prices.csv（自分で調べた株価）を読む。# で始まる行はコメント。"""
+    p = Path(path)
+    if not p.exists():
+        return {}
+    lines = [l for l in p.read_text(encoding="utf-8").splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    out = {}
+    for row in csv.DictReader(lines):
+        price = _num(row.get("price"))
+        if row.get("ticker") and price:
+            out[row["ticker"].strip()] = {"price": price, "date": (row.get("date") or "").strip(),
+                                          "source": (row.get("source") or "").strip()}
+    return out
+
+
+def apply_overrides(stocks: list[StockData], watch: dict[str, str], ir: dict[str, dict],
+                    prices: dict[str, dict]) -> list[str]:
+    """表示名・IRメモ（方針・会社予想）・手入力株価を反映する。株価が無い銘柄のリストを返す。"""
+    missing = []
+    for s in stocks:
+        if watch.get(s.ticker):
+            s.name = watch[s.ticker]
+        note = ir.get(s.ticker.split(".")[0]) or {}
+        if note.get("policy"):
+            s.ir_policy = note["policy"]
+        # 決算短信の会社予想（EDINET の有報には予想が無いため、IR資料を見て手入力）
+        if _num(note.get("dividend_forecast")) is not None:
+            s.dividend_per_share = _num(note["dividend_forecast"])
+        if _num(note.get("eps_forecast")) is not None:
+            s.forward_eps = _num(note["eps_forecast"])
+        if note.get("dividend_forecast") is not None or note.get("eps_forecast") is not None:
+            eps = s.forward_eps if s.forward_eps and s.forward_eps > 0 else s.eps
+            if s.dividend_per_share is not None and eps and eps > 0:
+                s.payout_ratio = s.dividend_per_share / eps
+        if s.ticker in prices:
+            pr = prices[s.ticker]
+            s.price, s.as_of, s.price_source = pr["price"], pr["date"], pr["source"]
+        elif s.source == "edinet":
+            missing.append(s.ticker)
+    return missing
+
+
+def credits(stocks: list[StockData], author: str) -> list[str]:
+    """公開物に載せる出典表記。"""
+    from .edinet import attribution
+
+    lines = []
+    if any(s.source == "edinet" for s in stocks):
+        lines.append(attribution(author))
+    priced = [s for s in stocks if s.price_source]
+    if priced:
+        srcs = sorted({s.price_source for s in priced})
+        dates = sorted({s.as_of for s in priced if s.as_of})
+        when = dates[-1] if len(dates) == 1 else f"{dates[0]}〜{dates[-1]}" if dates else "日付不明"
+        lines.append(f"株価：{when} 時点（{'、'.join(srcs)} で確認）")
+    if any(s.ir_policy for s in stocks):
+        lines.append("配当方針・会社予想：各社IR資料より")
+    return lines
 
 
 # ---------------------------------------------------------------- yfinance
@@ -169,7 +232,7 @@ def fetch_yfinance(tickers: list[str], sleep: float = 0.5, verbose: bool = True)
 # ---------------------------------------------------------------- CSV
 # dividend_history 列は "2021:100;2022:110;2023:120" 形式
 def load_csv(path: str | Path) -> list[StockData]:
-    text_cols = {"ticker", "name", "sector", "ir_policy", "as_of", "source"}
+    text_cols = {"ticker", "name", "sector", "ir_policy", "as_of", "source", "price_source", "doc_id", "fy_end"}
     numeric = {f.name for f in fields(StockData)} - text_cols - {"dividend_history"}
     out = []
     with open(path, encoding="utf-8") as f:

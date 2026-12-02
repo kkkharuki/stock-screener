@@ -1,8 +1,11 @@
 """割安株・NISA向け高配当株スクリーナー ＋ ショート動画ネタ帳
 
 使い方:
-  # J-Quants（公式データ）から取得して分析 → ネタ帳まで作る（おすすめ）
-  python main.py --source jquants --plan
+  # EDINET（金融庁）から取得 → 分析 → ネタ帳（動画・SNS用はこちら）
+  python main.py --source edinet --plan
+
+  # J-Quants から取得（自分の投資判断用のみ。規約上、動画・SNSには使えない）
+  python main.py --source jquants
 
   # 保存済みデータで再分析（APIを叩かない。config.toml を調整するとき）
   python main.py --csv output/data.csv --plan
@@ -41,20 +44,26 @@ def load_stocks(args, cfg, watch) -> tuple[list[data.StockData], list, list[dict
     events, calendar = [], []
     ev_path, cal_path = args.out / "events.json", args.out / "calendar.json"
 
-    if args.source == "jquants":
+    if args.source == "edinet":
+        from screener import edinet
+
+        cache = args.out / "edinet_cache"
+        client = edinet.EdinetClient(cache)
+        ec = cfg.get("edinet", {})
+        stocks, events = edinet.fetch_all(client, list(watch), edinet.load_codelist(cache),
+                                          ec.get("event_days", 30), ec.get("scan_days", 400))
+    elif args.source == "jquants":
         from screener import jquants
 
         client = jquants.JQuantsClient()
         jc = cfg.get("jquants", {})
         stocks, events = jquants.fetch_all(client, list(watch), jc.get("event_days", 30), jc.get("years", 10))
         calendar = jquants.fetch_calendar(client, jc.get("calendar_days", 14))
-        ev_path.write_text(json.dumps([asdict(e) for e in events], ensure_ascii=False, indent=1), encoding="utf-8")
-        cal_path.write_text(json.dumps(calendar, ensure_ascii=False, indent=1), encoding="utf-8")
     elif args.source == "yfinance":
         stocks = data.fetch_yfinance(list(watch))
     else:
         stocks = data.load_csv(args.csv)
-        # 同じ出力フォルダに前回の J-Quants 取得結果があれば使う
+        # 同じ出力フォルダに前回の取得結果（イベント・決算予定）があれば使う
         if args.csv.resolve().parent == args.out.resolve():
             if ev_path.exists():
                 events = [Event(**e) for e in json.loads(ev_path.read_text(encoding="utf-8"))]
@@ -62,6 +71,8 @@ def load_stocks(args, cfg, watch) -> tuple[list[data.StockData], list, list[dict
                 calendar = json.loads(cal_path.read_text(encoding="utf-8"))
 
     if args.source:
+        ev_path.write_text(json.dumps([asdict(e) for e in events], ensure_ascii=False, indent=1), encoding="utf-8")
+        cal_path.write_text(json.dumps(calendar, ensure_ascii=False, indent=1), encoding="utf-8")
         data.save_csv(stocks, args.out / "data.csv")
         print(f"→ 取得データを {args.out / 'data.csv'} に保存しました")
     return stocks, events, calendar
@@ -70,10 +81,12 @@ def load_stocks(args, cfg, watch) -> tuple[list[data.StockData], list, list[dict
 def main() -> int:
     ap = argparse.ArgumentParser(description="割安株・NISA向け高配当株スクリーナー")
     src = ap.add_mutually_exclusive_group(required=True)
-    src.add_argument("--source", choices=["jquants", "yfinance"], help="データを取得する先")
+    src.add_argument("--source", choices=["edinet", "jquants", "yfinance"],
+                     help="データを取得する先（動画・SNS用は edinet のみ）")
     src.add_argument("--csv", type=Path, help="保存済み CSV のデータを使う")
     ap.add_argument("--watchlist", type=Path, default=ROOT / "data/watchlist.txt")
     ap.add_argument("--ir-notes", type=Path, default=ROOT / "data/ir_notes.toml")
+    ap.add_argument("--prices", type=Path, default=ROOT / "data/prices.csv", help="自分で調べた株価")
     ap.add_argument("--config", type=Path, default=ROOT / "config.toml")
     ap.add_argument("--out", type=Path, default=ROOT / "output")
     ap.add_argument("--plan", action="store_true", help="ショート動画のネタ帳を作る")
@@ -101,21 +114,22 @@ def main() -> int:
               "ランキング（report.md）は自分の調査用としてご利用ください。", file=sys.stderr)
         return 2
 
-    # 表示名（ウォッチリストの日本語名）と IR メモを反映
-    ir = data.load_ir_notes(args.ir_notes)
-    for s in stocks:
-        if watch.get(s.ticker):
-            s.name = watch[s.ticker]
-        note = ir.get(s.ticker.split(".")[0])
-        if note and note.get("policy"):
-            s.ir_policy = note["policy"]
+    # 表示名・IRメモ（方針・会社予想）・自分で調べた株価を反映
+    missing = data.apply_overrides(stocks, watch, data.load_ir_notes(args.ir_notes), data.load_prices(args.prices))
+    if missing:
+        print(f"※ 株価が未入力の銘柄があります（{args.prices} に記入すると利回り・PER等を計算します）: "
+              + ", ".join(missing))
+    author = cfg.get("publish", {}).get("author", "作成者")
+    credit_lines = data.credits(stocks, author)
+    if any(s.source == "edinet" for s in stocks):
+        sns.SOURCE_NOTE = "出典:EDINET(金融庁)をもとに作成"
     names = {s.ticker: s.name for s in stocks}
     for e in events:
         e.name = names.get(e.ticker, e.name)
 
     results = analysis.analyze(stocks, cfg)
     report.write_csv(results, args.out / "results.csv")
-    report.write_markdown(results, cfg, args.out / "report.md")
+    report.write_markdown(results, cfg, args.out / "report.md", credit_lines)
     print((args.out / "report.md").read_text(encoding="utf-8"))
     print(f"→ 詳細: {args.out / 'results.csv'}")
 
@@ -132,7 +146,7 @@ def main() -> int:
         elif not args.no_trends:
             print("（YOUTUBE_API_KEY が未設定のため、トレンドなしでネタ帳を作ります）")
         ideas = content.build_ideas(results, events, calendar, trends, cfg)
-        content.write_plan(args.out / "content_plan.md", ideas, events, calendar, trends, results)
+        content.write_plan(args.out / "content_plan.md", ideas, events, calendar, trends, results, credit_lines)
         print(f"→ ネタ帳: {args.out / 'content_plan.md'}（企画 {len(ideas)} 件）")
 
     if args.sns:
