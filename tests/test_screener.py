@@ -68,3 +68,14 @@ def test_sanity_warnings():
     bad = StockData("8766.T", name="桁違い", price=597.8, eps=279.35, bps=4235.02)
     w = sanity_warnings([ok, bad])
     assert len(w) == 1 and "8766.T" in w[0] and "PER 2.1倍" in w[0]
+
+
+def test_split_after_report():
+    from screener.data import apply_overrides
+
+    s = StockData("8766.T", price=600, eps=280, bps=4200, dividend_per_share=210,
+                  dividend_history={2025: 180, 2026: 210}, source="edinet")
+    apply_overrides([s], {}, {"8766": {"split_after_report": 5}}, {})
+    assert s.eps == 56 and s.bps == 840 and s.dividend_per_share == 42
+    assert s.dividend_history == {2025: 36, 2026: 42}
+    assert abs(s.per - 600 / 56) < 1e-9

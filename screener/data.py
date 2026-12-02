@@ -127,6 +127,14 @@ def apply_overrides(stocks: list[StockData], watch: dict[str, str], ir: dict[str
         if watch.get(s.ticker):
             s.name = watch[s.ticker]
         note = ir.get(s.ticker.split(".")[0]) or {}
+        # 有報の提出後に株式分割した場合: 有報の1株あたりの値を今の株数ベースに直す
+        split = _num(note.get("split_after_report"))
+        if split and split > 0 and s.source == "edinet":
+            s.eps = s.eps / split if s.eps is not None else None
+            s.bps = s.bps / split if s.bps is not None else None
+            if s.dividend_per_share is not None:
+                s.dividend_per_share /= split
+            s.dividend_history = {y: v / split for y, v in s.dividend_history.items()}
         if note.get("policy"):
             s.ir_policy = note["policy"]
         # 決算短信の会社予想（EDINET の有報には予想が無いため、IR資料を見て手入力）
@@ -164,7 +172,8 @@ def sanity_warnings(stocks: list[StockData]) -> list[str]:
             reasons.append(f"配当利回り {s.dividend_yield:.1%}")
         if reasons:
             out.append(f"{s.ticker} {s.name}: 株価 {s.price:g}円 → {'・'.join(reasons)}。"
-                       "入力ミス（別の銘柄の値・桁違い）か、決算後の株式分割を確認してください")
+                       "入力ミス（別の銘柄の値・桁違い）か、有報の提出後の株式分割を確認してください"
+                       "（分割していたら ir_notes.toml に split_after_report を入力）")
     return out
 
 
