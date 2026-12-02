@@ -87,10 +87,13 @@ def evaluate_value(s: StockData, cfg: dict, r: Result) -> None:
     if s.roe is not None and s.roe < trap["min_roe"]:
         r.warnings.append(f"低ROE({s.roe:.1%})")
         score *= 0.8
-    if s.debt_to_equity is not None and s.debt_to_equity > trap["max_debt_to_equity"] \
-            and "Financial" not in s.sector:  # 銀行・保険は負債が大きいのが通常
-        r.warnings.append(f"高負債(D/E {s.debt_to_equity:.0f}%)")
-        score *= 0.85
+    if not s.is_financial:  # 銀行・保険は負債が大きいのが通常なので対象外
+        if s.equity_ratio is not None and s.equity_ratio < trap["min_equity_ratio"]:
+            r.warnings.append(f"低自己資本比率({s.equity_ratio:.0%})")
+            score *= 0.85
+        elif s.debt_to_equity is not None and s.debt_to_equity > trap["max_debt_to_equity"]:
+            r.warnings.append(f"高負債(D/E {s.debt_to_equity:.0f}%)")
+            score *= 0.85
     if s.earnings_growth is not None and s.earnings_growth < trap["min_earnings_growth"]:
         r.warnings.append(f"減益({s.earnings_growth:+.0%})")
         score *= 0.85
@@ -165,15 +168,25 @@ def evaluate_nisa(s: StockData, cfg: dict, r: Result) -> None:
             r.nisa_notes.append(f"増配率 年{cagr:.1%}")
 
     # 財務健全性（10点）
-    if s.debt_to_equity is None or "Financial" in s.sector:
+    if s.is_financial:
         fin_score = 0.6
-    else:
+    elif s.equity_ratio is not None:
+        fin_score = _linear(s.equity_ratio, 0.50, 0.15)
+    elif s.debt_to_equity is not None:
         fin_score = _linear(s.debt_to_equity, 30, 250)
+    else:
+        fin_score = 0.6
 
     # 稼ぐ力（15点）
     roe_score = _linear(s.roe, 0.12, 0.04) if s.roe is not None else 0.3
 
     score = 30 * y_score + 20 * p_score + 25 * stab_score + 10 * fin_score + 15 * roe_score
+
+    # IRで「累進配当」「減配しない」等を明言している会社は加点（data/ir_notes.toml）
+    if s.ir_policy:
+        r.nisa_notes.insert(0, s.ir_policy)
+        if any(k in s.ir_policy for k in ("累進配当", "減配しない", "非減配")):
+            score = min(100, score + 5)
     if s.eps is not None and s.eps <= 0:
         score *= 0.5
     r.nisa_score = round(score, 1)

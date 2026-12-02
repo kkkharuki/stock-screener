@@ -17,6 +17,7 @@ pbr_high = 2.5
 # 「安いのには理由がある」銘柄を警告する基準
 min_roe = 0.05
 max_debt_to_equity = 200.0   # yfinance の debtToEquity は % 表記
+min_equity_ratio = 0.20      # 自己資本比率（J-Quants 利用時）
 min_earnings_growth = -0.20
 
 [nisa]
@@ -34,3 +35,17 @@ min_score = 60
 
 [output]
 top_n = 10
+
+[jquants]
+# 何日前までの開示を「最近のイベント」とするか（データの最新日から数える）
+event_days = 30
+# 配当履歴を何年分見るか
+years = 10
+# 決算発表予定を何日先まで見るか
+calendar_days = 14
+
+[trends]
+# YouTube で関心度を測るキーワード（1つにつき約101ユニット。上限は1日10,000ユニット）
+# ここに加えて、スクリーニング上位の銘柄名が自動で追加されます
+keywords = ["新NISA 高配当株", "高配当株", "増配", "減配", "割安株", "日本株 決算"]
+days = 7

@@ -32,10 +32,19 @@ class StockData:
     dividend_per_share: float | None = None
     payout_ratio: float | None = None     # 0.40 = 40%
     ev_to_ebitda: float | None = None
+    equity_ratio: float | None = None     # 自己資本比率 0.45 = 45%（J-Quants で取得）
+    ir_policy: str = ""                   # IRの配当方針メモ（data/ir_notes.toml から）
+    as_of: str = ""                       # データの日付（株価の日付）
     # 年ごとの1株配当 {年: 配当}（減配チェック・増配率計算用）
     dividend_history: dict[int, float] = field(default_factory=dict)
 
     # ---- 派生指標 ----
+    @property
+    def is_financial(self) -> bool:
+        """銀行・保険・証券など（負債が大きいのが通常の業種）。"""
+        return "Financial" in self.sector or any(
+            k in self.sector for k in ("銀行", "保険", "証券", "その他金融"))
+
     @property
     def per(self) -> float | None:
         if self.price and self.eps and self.eps > 0:
@@ -76,6 +85,16 @@ def read_watchlist(path: str | Path) -> dict[str, str]:
     return tickers
 
 
+def load_ir_notes(path: str | Path) -> dict[str, dict]:
+    """data/ir_notes.toml を読む。キーは4桁コード（例 "8058"）。"""
+    import tomllib
+
+    p = Path(path)
+    if not p.exists():
+        return {}
+    return {str(k): v for k, v in tomllib.loads(p.read_text(encoding="utf-8")).items()}
+
+
 # ---------------------------------------------------------------- yfinance
 def _annual_dividends(divs) -> dict[int, float]:
     """配当の明細を年単位に合計。今年はまだ確定していないので除外する。"""
@@ -109,6 +128,7 @@ def fetch_one(ticker: str) -> StockData:
 
     return StockData(
         ticker=ticker,
+        as_of=date.today().isoformat(),
         name=info.get("longName") or info.get("shortName") or ticker,
         sector=info.get("sector") or "",
         price=price,
@@ -147,11 +167,12 @@ def fetch_yfinance(tickers: list[str], sleep: float = 0.5, verbose: bool = True)
 # ---------------------------------------------------------------- CSV
 # dividend_history 列は "2021:100;2022:110;2023:120" 形式
 def load_csv(path: str | Path) -> list[StockData]:
-    numeric = {f.name for f in fields(StockData)} - {"ticker", "name", "sector", "dividend_history"}
+    text_cols = {"ticker", "name", "sector", "ir_policy", "as_of"}
+    numeric = {f.name for f in fields(StockData)} - text_cols - {"dividend_history"}
     out = []
     with open(path, encoding="utf-8") as f:
         for row in csv.DictReader(f):
-            kw = {"ticker": row["ticker"], "name": row.get("name", ""), "sector": row.get("sector", "")}
+            kw = {k: row.get(k) or "" for k in text_cols}
             for k in numeric:
                 kw[k] = _num(row.get(k))
             hist = {}
