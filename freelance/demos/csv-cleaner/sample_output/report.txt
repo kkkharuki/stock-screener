@@ -1,0 +1,12 @@
+# 整理レポート
+
+- shop_a_utf8.csv: 4行（文字コード utf-8-sig）
+- shop_b_sjis.csv: 3行（文字コード cp932）
+
+読み込み: 7行 → 重複 2行をまとめて → 出力: 5行
+
+## 確認が必要な行
+  shop_a_utf8.csv 4行目 鈴木一郎: メールを読めず空欄にしました
+  shop_a_utf8.csv 5行目 高橋　次郎: 電話番号・登録日を読めず空欄にしました
+
+出力: cleaned.csv（Excelでそのまま開けます）、cleaned.xlsx
