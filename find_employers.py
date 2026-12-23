@@ -46,7 +46,13 @@ def demo_employers() -> list[employers.Employer]:
           recruit={"founded": "1968年", "strength": "膜厚測定装置で国内シェア上位（同社発表）", "overtime": "月平均12時間",
                    "paid_leave": "78%", "annual_holidays": 125, "long_holidays": "夏季・年末年始 各9連休", "bonus": "年2回（昨年度実績 5.2か月分）",
                    "starting_salary": {"2024": 235000, "2025": 250000, "2026": 265000},
-                   "jobs": ["機械設計", "ソフトウェア開発", "技術営業"],
+                   "catch": "転勤なし・年間休日125日。地方発、半導体を支える測定機器メーカー",
+                   "transfer": "原則なし（本社と松本工場のみ）",
+                   "welfare_highlight": {"name": "住宅手当 月3万円", "detail": "持ち家・賃貸を問わず、入社から10年間支給（同社採用ページより・架空）"},
+                   "welfare": ["社員食堂", "資格取得支援", "退職金制度"],
+                   "jobs": [{"name": "機械設計", "detail": "測定装置の筐体・搬送機構を3D CADで設計。試作から量産立ち上げまで担当"},
+                            {"name": "ソフトウェア開発", "detail": "装置の制御ソフトと測定データの解析ソフトをC#・Pythonで開発"},
+                            {"name": "技術営業", "detail": "半導体メーカーへの提案と導入支援。海外顧客の担当もあり"}],
                    "selection": ["エントリーシート", "適性検査", "一次面接", "最終面接", "内定"],
                    "source": "https://example.com/recruit（架空）", "checked": "2026-12-23"}),
         E("0002", "サンプル化学（架空）", "化学", "2026-03-31", employees=310, salary=7_100_000, age=39.8,
@@ -107,11 +113,12 @@ def main() -> int:
         posts += [f"## {e.name}", "", f"書類: https://disclosure2.edinet-fsa.go.jp/（書類管理番号 {e.doc_id}）"
                   if e.doc_id else "", "", "```", employers.post_text(e), "```", ""]
     (out / "posts.md").write_text("\n".join(posts), encoding="utf-8")
-    # 採用情報が少ない会社は画像にすると中身が薄くなるので、6項目中4項目以上を調べた会社だけ画像にする
-    ready = [(i, e) for i, e in enumerate(top, 1) if len(employers.missing_recruit(e)) <= 2]
-    cards = {"author": author, "items": [employers.card_data(e, i) for i, e in ready[:10]]}
+    # 採用情報が少ない会社は画像にすると中身が薄くなるので、8項目中5項目以上を調べた会社だけ画像にする
+    ready = [(i, e) for i, e in enumerate(top, 1) if len(employers.missing_recruit(e)) <= 3]
+    cards = {"author": author,
+             "items": [employers.card_data(e, i, employers.find_logo(e, ROOT / "data" / "logos")) for i, e in ready[:10]]}
     if len(ready) < min(10, len(top)):
-        print(f"※ 画像は採用情報を4項目以上調べた {len(ready)} 社だけ作ります。"
+        print(f"※ 画像は採用情報を5項目以上調べた {len(ready)} 社だけ作ります。"
               f"残りは {out / 'research.md'} を見て data/employer_notes.toml に記入してください")
     (out / "cards.json").write_text(json.dumps(cards, ensure_ascii=False, indent=1), encoding="utf-8")
 

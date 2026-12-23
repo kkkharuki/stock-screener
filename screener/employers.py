@@ -277,14 +277,35 @@ RECRUIT_FIELDS = {
     "long_holidays": "大型休暇",
     "starting_salary": "初任給",
     "bonus": "賞与",
+    "transfer": "転勤",
     "jobs": "職種",
+    "welfare_highlight": "注目の福利厚生",
     "selection": "選考の流れ",
 }
 
 
 # 任意の項目（書いてあれば表示する。未調査の一覧には出さない）
-COMPANY_FIELDS = {"founded": "設立", "strength": "強み・特徴"}          # 1枚目（会社紹介）
-WORK_FIELDS = {"overtime": "平均残業", "paid_leave": "有給取得", "remote": "働き方", "welfare": "福利厚生"}  # 2枚目
+COMPANY_FIELDS = {"founded": "設立", "strength": "強み・特徴"}          # 会社紹介
+WORK_FIELDS = {"overtime": "平均残業", "paid_leave": "有給取得", "remote": "働き方", "welfare": "福利厚生"}  # 働く環境
+
+
+def job_list(r: dict) -> list[tuple[str, str]]:
+    """職種と仕事内容。jobs は ["機械設計", ...] か [{name = "機械設計", detail = "…"}, ...]。"""
+    out = []
+    for j in r.get("jobs") or []:
+        if isinstance(j, dict):
+            out.append((str(j.get("name", "")), str(j.get("detail", ""))))
+        else:
+            out.append((str(j), ""))
+    return [(n, d) for n, d in out if n]
+
+
+def welfare_highlight(r: dict) -> tuple[str, str]:
+    """(名前, 説明)。welfare_highlight は文字列か {name = "…", detail = "…"}。"""
+    v = r.get("welfare_highlight")
+    if isinstance(v, dict):
+        return str(v.get("name", "")), str(v.get("detail", ""))
+    return (str(v), "") if v else ("", "")
 
 
 def optional_items(e: Employer, spec: dict[str, str]) -> list[tuple[str, str]]:
@@ -340,6 +361,17 @@ def recruit_items(e: Employer) -> list[tuple[str, str]]:
                 out.append((label, latest))
             if trend:
                 out.append(("初任給の推移", trend))
+            continue
+        if key == "jobs":
+            jobs = job_list(r)
+            if jobs:
+                out.append((label, "、".join(n for n, _ in jobs)))
+                out += [(f"仕事内容（{n}）", d) for n, d in jobs if d]
+            continue
+        if key == "welfare_highlight":
+            name, detail = welfare_highlight(r)
+            if name:
+                out.append((label, f"{name}（{detail}）" if detail else name))
             continue
         v = r.get(key)
         if isinstance(v, int) and key == "annual_holidays":
@@ -543,10 +575,78 @@ def _clip(text: str, n: int) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
-def card_data(e: Employer, rank: int) -> dict:
-    """画像カード（make_cards.js）用のデータ。1枚目＝どんな会社か、2枚目＝働く環境と採用情報。"""
+def find_logo(e: Employer, logo_dir: Path) -> str:
+    """ロゴ画像のパス。notes の logo か、data/logos/<証券コード>.png|jpg|svg。無ければ ""（頭文字のマークになる）。"""
+    cands = [Path(e.recruit["logo"])] if e.recruit.get("logo") else []
+    cands += [logo_dir / f"{e.ticker}.{ext}" for ext in ("png", "jpg", "jpeg", "svg", "webp")]
+    for c in cands:
+        if not c.is_absolute():
+            c = logo_dir.parent.parent / c if c.parts[:1] == ("data",) else c
+        if c.exists():
+            return str(c.resolve())
+    return ""
+
+
+def highlights(e: Employer, n: int = 3) -> list[tuple[str, str]]:
+    """1枚目に大きく出す「気になるポイント」。データの強い順に選ぶ。"""
     r = e.recruit
-    # 1枚目
+    cands: list[tuple[float, str, str]] = []   # (強さ, 項目, 値)
+    if e.salary and e.salary >= 6_000_000:   # 平均年収は一番の関心事なので必ず先頭に
+        cands.append((100, "平均年収", _man(e.salary)))
+    h = r.get("annual_holidays")
+    if isinstance(h, int) and h >= 120:
+        cands.append((h / 120, "年間休日", f"{h}日"))
+    t = str(r.get("transfer", ""))
+    if t and ("なし" in t or "無し" in t):
+        cands.append((1.15, "転勤", "原則なし" if "原則" in t else "なし"))
+    if e.tenure and e.tenure >= 15:
+        cands.append((e.tenure / 15, "平均勤続", f"{e.tenure:g}年"))
+    ss = r.get("starting_salary")
+    if isinstance(ss, dict) and len(ss) >= 2:
+        ys = sorted(ss, key=str)
+        diff = ss[ys[-1]] - ss[ys[0]]
+        if diff > 0:
+            cands.append((1 + diff / ss[ys[0]] * 3, "初任給",
+                          f"{len(ys) - 1}年で+{diff / 10_000:.1f}万円"))
+    if e.male_leave is not None and e.male_leave >= 0.8:
+        cands.append((e.male_leave * 1.2, "男性育休", f"{e.male_leave:.0%}"))
+    if len(e.sales) >= 3:
+        ys = sorted(e.sales)
+        if e.sales[ys[0]] > 0:
+            g = e.sales[ys[-1]] / e.sales[ys[0]] - 1
+            if g >= 0.15:
+                cands.append((1 + g, "売上", f"{len(ys) - 1}年で+{g:.0%}"))
+    if e.equity_ratio is not None and e.equity_ratio >= 0.7:
+        cands.append((e.equity_ratio * 1.3, "自己資本比率", f"{e.equity_ratio:.0%}"))
+    cands.sort(key=lambda c: -c[0])
+    return [(k, v) for _, k, v in cands[:n]]
+
+
+def catch_copy(e: Employer) -> str:
+    """1枚目の見出し。notes の catch があればそれを使い、無ければデータから作る。"""
+    if e.recruit.get("catch"):
+        return str(e.recruit["catch"])
+    hs = highlights(e, 2)
+    if not hs:
+        return f"知っておきたい{e.industry}の会社"
+    return "、".join(f"{k}{v}" for k, v in hs) + "。"
+
+
+def card_data(e: Employer, rank: int, logo: str = "") -> dict:
+    """画像カード（make_cards.js）用のデータ。
+    1枚目＝この会社が気になるポイント、2枚目＝どんな会社か、3枚目＝働き方と採用。"""
+    r = e.recruit
+    # 1枚目：気になるポイント
+    wname, wdetail = welfare_highlight(r)
+    page1 = {
+        "catch": _clip(catch_copy(e), 46),
+        "highlights": highlights(e, 4),
+        "strength": _clip(str(r.get("strength", "")), 60),
+        "teaser": _clip(e.business, 60),
+        "welfare": _clip(wname, 24),
+        "location": short_location(e.location) if e.location else "",
+    }
+    # 2枚目：どんな会社か
     facts = []
     if e.location:
         facts.append(("本社", short_location(e.location)))
@@ -556,50 +656,54 @@ def card_data(e: Employer, rank: int) -> dict:
     facts.append(("従業員", f"{e.employees:,}人" + (f"（連結 {e.employees_consol:,}人）" if e.employees_consol else "")))
     if e.equity_ratio is not None:
         facts.append(("自己資本比率", f"{e.equity_ratio:.0%}"))
-    page1 = {
+    ss = r.get("starting_salary")
+    page2 = {
         "business": _clip(e.business_long or e.business, 170),
         "strength": _clip(str(r.get("strength", "")), 70),
         "facts": facts[:4],
         "sales": [[str(y), v, oku(v)] for y, v in sorted(e.sales.items())],
         "profit": [[str(y), v, oku(v)] for y, v in sorted(e.profit.items())],
+        "salary_trend": ([[str(y), ss[y], f"{ss[y] / 10_000:.1f}万"] for y in sorted(ss, key=str)]
+                         if isinstance(ss, dict) and len(ss) >= 2 else []),
     }
-    # 2枚目
+    # 3枚目：働き方と採用
     stats = [("平均年収", _man(e.salary))]
     if e.tenure:
         stats.append(("平均勤続", f"{e.tenure:g}年"))
-    if e.age:
-        stats.append(("平均年齢", f"{e.age:g}歳"))
     if r.get("annual_holidays"):
         v = r["annual_holidays"]
         stats.append(("年間休日", f"{v}日" if isinstance(v, int) else str(v)))
     latest, _ = starting_salary_lines(r)
     if latest:
         stats.append(("初任給", latest.split("（")[0]))
-    if len(stats) < 6:
-        stats.append(("従業員", f"{e.employees:,}人"))
+    transfer_note = ""
+    if r.get("transfer"):
+        t = str(r["transfer"])
+        head, _, rest = t.partition("（")
+        stats.append(("転勤", _clip(head, 8)))
+        transfer_note = rest.rstrip("）")
+    if e.age and len(stats) < 6:
+        stats.append(("平均年齢", f"{e.age:g}歳"))
     chips = []
+    if transfer_note:
+        chips.append(f"転勤：{transfer_note}")
     if r.get("long_holidays"):
         chips.append(str(r["long_holidays"]))
     if r.get("bonus"):
         chips.append(f"賞与 {r['bonus']}")
     for label, v in optional_items(e, WORK_FIELDS):
-        chips.append(f"{label} {v}")
+        if label != "福利厚生":
+            chips.append(f"{label} {v}")
     if e.male_leave is not None:
         chips.append(f"男性育休 {e.male_leave:.0%}")
-    if e.female_managers is not None:
-        chips.append(f"女性管理職 {e.female_managers:.0%}")
-    ss = r.get("starting_salary")
-    salary_trend = ([[str(y), ss[y], f"{ss[y] / 10_000:.1f}万円"] for y in sorted(ss, key=str)]
-                    if isinstance(ss, dict) and len(ss) >= 2 else [])
-    jobs = r.get("jobs") or []
     selection = r.get("selection") or []
-    page2 = {
+    page3 = {
         "stats": stats[:6],
-        "chips": [_clip(c, 28) for c in chips[:6]],
-        "salary_trend": salary_trend,
-        "jobs": _clip("、".join(jobs) if isinstance(jobs, list) else str(jobs), 60),
+        "chips": [_clip(c, 26) for c in chips[:6]],
+        "welfare": [_clip(wname, 20), _clip(wdetail, 64)] if wname else [],
+        "jobs": [[_clip(n, 14), _clip(d, 58)] for n, d in job_list(r)[:3]],
         "selection": [_clip(str(x), 10) for x in (selection if isinstance(selection, list) else [selection])][:6],
     }
-    return {"rank": rank, "name": e.name, "industry": e.industry, "period": fy_label(e.fy_end),
+    return {"rank": rank, "name": e.name, "industry": e.industry, "period": fy_label(e.fy_end), "logo": logo,
             "recruit_source": f"採用情報など：{r.get('checked', '')}時点の同社採用ページより" if r else "",
-            "pages": [page1, page2]}
+            "pages": [page1, page2, page3]}

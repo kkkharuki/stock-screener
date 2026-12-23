@@ -137,7 +137,7 @@ checked = "2026-12-23"
     assert items["初任給"] == "265,000円（2026年度）"
     assert items["初任給の推移"] == "2025年度 250,000円 → 2026年度 265,000円"
     assert items["選考の流れ"] == "ES → 面接 → 内定"
-    assert employers.missing_recruit(e) == ["大型休暇", "賞与", "職種"]
+    assert employers.missing_recruit(e) == ["大型休暇", "賞与", "転勤", "職種", "注目の福利厚生"]
     assert employers.load_recruit_notes(tmp_path / "none.toml") == {}
 
 
@@ -158,21 +158,23 @@ def test_post_text_and_outputs(tmp_path):
     assert "2026-12-23時点の同社採用ページより" in text
 
     card = employers.card_data(e, 1)
-    p1, p2 = card["pages"]
-    assert ("年間休日", "125日") in p2["stats"] and ("初任給", "265,000円") in p2["stats"]
-    assert "夏季・年末年始 各9連休" in p2["chips"]
-    assert p2["selection"] == ["ES", "適性検査", "面接", "内定"] and p2["jobs"] == "機械設計、技術営業"
+    p1, p2, p3 = card["pages"]
+    assert ("年間休日", "125日") in p3["stats"] and ("初任給", "265,000円") in p3["stats"]
+    assert "夏季・年末年始 各9連休" in p3["chips"]
+    assert p3["selection"] == ["ES", "適性検査", "面接", "内定"]
+    assert p3["jobs"] == [["機械設計", ""], ["技術営業", ""]]
     assert [x[0] for x in p2["salary_trend"]] == ["2024", "2025", "2026"]
-    assert p1["business"] == "精密測定機器を作っています。"
+    assert p2["business"] == "精密測定機器を作っています。"
+    assert p1["highlights"][0] == ("平均年収", "782万円") and card["logo"] == ""
 
     other = mk("B", 6_000_000, 10)
     employers.write_markdown([e, other], tmp_path / "list.md", "出典テスト")
     md = (tmp_path / "list.md").read_text(encoding="utf-8")
-    assert "6/6 項目" in md and "0/6 項目" in md and "点数" in md  # 「点数は付けていません」の説明
-    assert "未調査：年間休日、大型休暇、初任給、賞与、職種、選考の流れ" in md
+    assert "6/8 項目" in md and "0/8 項目" in md and "点数" in md  # 「点数は付けていません」の説明
+    assert "未調査：年間休日、大型休暇、初任給、賞与、転勤、職種、注目の福利厚生、選考の流れ" in md
     employers.write_research_sheet([e, other], tmp_path / "research.md")
     rs = (tmp_path / "research.md").read_text(encoding="utf-8")
-    assert "会社B" in rs and "会社A" not in rs
+    assert "会社B" in rs and "## 会社A（A）\n- 未調査：転勤、注目の福利厚生\n" in rs
     employers.save_csv([e], tmp_path / "list.csv")
     assert "annual_holidays" in (tmp_path / "list.csv").read_text(encoding="utf-8-sig").splitlines()[0]
 
@@ -212,10 +214,41 @@ def test_company_details_and_helpers():
     assert "従業員数 2025年 400人 → 2026年 420人" in lines
     text = employers.post_text(e)
     assert "▼会社の基本情報" in text and "・平均残業：月12時間" in text
-    p1 = employers.card_data(e, 1)["pages"][0]
+    p1 = employers.card_data(e, 1)["pages"][1]
     assert ("本社", "東京都千代田区") in p1["facts"] and ("設立", "1968年") in p1["facts"]
     assert p1["strength"] == "国内シェア上位" and p1["sales"][-1][2] == "251億円"
     assert employers.oku(8.5e7) == "8,500万円" and employers.oku(1.5e10) == "150億円"
     assert employers.short_location("前橋市古市町一丁目") == "前橋市"
     # 任意の項目は「未調査」に数えない
     assert "設立" not in employers.missing_recruit(e)
+
+
+def test_transfer_jobs_detail_welfare_and_first_page(tmp_path):
+    r = {"transfer": "原則なし（本社と松本工場のみ）", "annual_holidays": 125,
+         "starting_salary": {"2024": 235000, "2026": 265000},
+         "welfare_highlight": {"name": "住宅手当 月3万円", "detail": "入社から10年間"},
+         "jobs": [{"name": "機械設計", "detail": "装置を3D CADで設計"}, "技術営業"],
+         "catch": "転勤なしの測定機器メーカー"}
+    e = mk("A", 7_820_000, 17.5, recruit=r, equity_ratio=0.75)
+    items = dict(employers.recruit_items(e))
+    assert items["転勤"] == "原則なし（本社と松本工場のみ）"
+    assert items["職種"] == "機械設計、技術営業"
+    assert items["仕事内容（機械設計）"] == "装置を3D CADで設計"
+    assert items["注目の福利厚生"] == "住宅手当 月3万円（入社から10年間）"
+
+    hs = employers.highlights(e, 4)
+    assert hs[0] == ("平均年収", "782万円") and ("転勤", "原則なし") in hs and len(hs) == 4
+    p1, _, p3 = employers.card_data(e, 1)["pages"]
+    assert p1["catch"] == "転勤なしの測定機器メーカー" and p1["welfare"] == "住宅手当 月3万円"
+    assert ("転勤", "原則なし") in p3["stats"] and "転勤：本社と松本工場のみ" in p3["chips"]
+    assert p3["jobs"][0] == ["機械設計", "装置を3D CADで設計"]
+    # catch が無ければデータから見出しを作る
+    e.recruit = {k: v for k, v in r.items() if k != "catch"}
+    assert employers.catch_copy(e).startswith("平均年収782万円")
+
+    # ロゴ：data/logos/<証券コード>.png を探す。無ければ ""
+    logos = tmp_path / "data" / "logos"
+    logos.mkdir(parents=True)
+    assert employers.find_logo(e, logos) == ""
+    (logos / "A.png").write_bytes(b"x")
+    assert employers.find_logo(e, logos).endswith("A.png")
