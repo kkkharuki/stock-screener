@@ -75,16 +75,22 @@ def main() -> int:
     ap.add_argument("--limit", type=int, help="読み込む有報の数の上限（お試し用）")
     ap.add_argument("--demo", action="store_true", help="架空のサンプル企業で出力を確認する（API キー不要）")
     ap.add_argument("--notes", type=Path, default=ROOT / "data/employer_notes.toml", help="採用情報のメモ")
+    ap.add_argument("--manual", type=Path,
+                    help="有報の数字を手で書いた TOML（data/manual/ の例を参照）。API キーなしで1社ずつ画像を作れる")
     args = ap.parse_args()
 
     cfg = tomllib.loads(args.config.read_text(encoding="utf-8"))
     ec = cfg.get("employers", {})
     author = cfg.get("publish", {}).get("author", "作成者")
-    out = args.out / ("employers_demo" if args.demo else "employers")
+    out = args.out / ("employers_demo" if args.demo else "employers_manual" if args.manual else "employers")
     out.mkdir(parents=True, exist_ok=True)
 
     if args.demo:
         emps = demo_employers()
+    elif args.manual:
+        emps = [employers.load_manual(args.manual)]
+        args.demo = True        # 手入力の会社は絞り込まずにそのまま出す
+        ec = {**ec, "min_employees": 0, "max_employees": 10**9, "min_salary": 0}
     else:
         cache = args.out / "edinet_cache"
         try:

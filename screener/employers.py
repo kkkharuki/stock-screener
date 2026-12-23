@@ -20,6 +20,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+import tomllib
 import zipfile
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -476,13 +477,13 @@ def work_lines(e: Employer) -> list[str]:
     """働く環境（有報の数字）。"""
     out = [f"従業員 {e.employees:,}人", f"平均年収 {_man(e.salary)}"]
     if e.tenure:
-        out.append(f"平均勤続 {e.tenure:g}年")
+        out.append(f"平均勤続 {_num(e.tenure)}年")
     if e.age:
-        out.append(f"平均年齢 {e.age:g}歳")
+        out.append(f"平均年齢 {_num(e.age)}歳")
     if e.female_managers is not None:
-        out.append(f"女性管理職 {e.female_managers:.0%}")
+        out.append(f"女性管理職 {pct(e.female_managers)}")
     if e.male_leave is not None:
-        out.append(f"男性育休 {e.male_leave:.0%}")
+        out.append(f"男性育休 {pct(e.male_leave)}")
     if e.wage_gap is not None:
         out.append(f"男女の賃金差（男性=100）女性 {e.wage_gap:.0%}")
     return out
@@ -559,7 +560,7 @@ def post_text(e: Employer, credit_short: str = "出典:EDINET(金融庁)をも�
         lines += ["", "▼採用情報"] + [f"・{k}：{v}" for k, v in items]
     lines += ["", f"{fy_label(e.fy_end)} 有価証券報告書より。{credit_short}"]
     if e.recruit:
-        lines.append(f"採用情報などは{e.recruit.get('checked', '')}時点の同社採用ページより")
+        lines.append(recruit_source(e.recruit))
     lines += ["※就職・転職先の候補としての紹介です。株式の売買を勧めるものではありません",
               "#隠れ優良企業 #就活 #28卒 #転職"]
     return "\n".join(lines)
@@ -571,8 +572,34 @@ def short_location(addr: str) -> str:
     return (m.group(1) or "") + m.group(2) if m else addr[:12]
 
 
+def pct(v: float) -> str:
+    """0.035 → 3.5%、0.70 → 70%"""
+    return f"{v:.1%}" if abs(v) < 0.1 else f"{v:.0%}"
+
+
+def _num(v: float) -> str:
+    """9.78 → 9.8、17.0 → 17"""
+    return f"{round(v, 1):g}"
+
+
 def _clip(text: str, n: int) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def load_manual(path: Path) -> Employer:
+    """有報の数字を手で書いた TOML から1社分を作る（API キーなしで試すとき用）。
+    [company] に Employer の項目、[recruit] に採用情報（employer_notes.toml と同じ書き方）。"""
+    d = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+    c = dict(d.get("company", {}))
+    for k in ("sales", "profit", "employee_history"):
+        if k in c:
+            c[k] = {int(y): v for y, v in c[k].items()}
+    for k in ("sales", "profit"):          # 百万円で書く
+        if k in c:
+            c[k] = {y: v * 1e6 for y, v in c[k].items()}
+    e = Employer(**c)
+    e.recruit = d.get("recruit", {})
+    return e
 
 
 def find_logo(e: Employer, logo_dir: Path) -> str:
@@ -585,6 +612,17 @@ def find_logo(e: Employer, logo_dir: Path) -> str:
         if c.exists():
             return str(c.resolve())
     return ""
+
+
+def job_rows(jobs: list[tuple[str, str]], n: int = 3) -> list[list[str]]:
+    """仕事内容が書いてある職種を先に最大 n 行。残りの職種名は「ほかの職種」の1行にまとめる。"""
+    described = [(a, d) for a, d in jobs if d]
+    shown = described[:n] if len(jobs) <= n or len(described) < n else described[: n - 1]
+    rows = [[_clip(a, 14), _clip(d, 58)] for a, d in shown]
+    rest = [a for a, _ in jobs if (a, _) not in shown]
+    if rest:
+        rows.append(["ほかの職種" if rows else "職種", _clip("、".join(rest), 58)])
+    return rows
 
 
 def highlights(e: Employer, n: int = 3) -> list[tuple[str, str]]:
@@ -600,7 +638,7 @@ def highlights(e: Employer, n: int = 3) -> list[tuple[str, str]]:
     if t and ("なし" in t or "無し" in t):
         cands.append((1.15, "転勤", "原則なし" if "原則" in t else "なし"))
     if e.tenure and e.tenure >= 15:
-        cands.append((e.tenure / 15, "平均勤続", f"{e.tenure:g}年"))
+        cands.append((e.tenure / 15, "平均勤続", f"{_num(e.tenure)}年"))
     ss = r.get("starting_salary")
     if isinstance(ss, dict) and len(ss) >= 2:
         ys = sorted(ss, key=str)
@@ -630,6 +668,15 @@ def catch_copy(e: Employer) -> str:
     if not hs:
         return f"知っておきたい{e.industry}の会社"
     return "、".join(f"{k}{v}" for k, v in hs) + "。"
+
+
+def recruit_source(r: dict) -> str:
+    """画像の出典表記。source が URL なら「同社採用ページ」、それ以外（媒体名）はそのまま書く。"""
+    if not r:
+        return ""
+    src = str(r.get("source", ""))
+    where = "同社採用ページ" if not src or src.startswith("http") else src
+    return f"採用情報など：{r.get('checked', '')}時点の{where}より"
 
 
 def card_data(e: Employer, rank: int, logo: str = "") -> dict:
@@ -669,7 +716,7 @@ def card_data(e: Employer, rank: int, logo: str = "") -> dict:
     # 3枚目：働き方と採用
     stats = [("平均年収", _man(e.salary))]
     if e.tenure:
-        stats.append(("平均勤続", f"{e.tenure:g}年"))
+        stats.append(("平均勤続", f"{_num(e.tenure)}年"))
     if r.get("annual_holidays"):
         v = r["annual_holidays"]
         stats.append(("年間休日", f"{v}日" if isinstance(v, int) else str(v)))
@@ -680,10 +727,13 @@ def card_data(e: Employer, rank: int, logo: str = "") -> dict:
     if r.get("transfer"):
         t = str(r["transfer"])
         head, _, rest = t.partition("（")
-        stats.append(("転勤", _clip(head, 8)))
+        short = ("原則なし" if "原則" in head else "なし") if ("なし" in head or "無し" in head) else head
+        stats.append(("転勤", _clip(short, 8)))
+        if short != head:
+            rest = f"{head}。{rest}" if rest else head
         transfer_note = rest.rstrip("）")
     if e.age and len(stats) < 6:
-        stats.append(("平均年齢", f"{e.age:g}歳"))
+        stats.append(("平均年齢", f"{_num(e.age)}歳"))
     chips = []
     if transfer_note:
         chips.append(f"転勤：{transfer_note}")
@@ -695,15 +745,15 @@ def card_data(e: Employer, rank: int, logo: str = "") -> dict:
         if label != "福利厚生":
             chips.append(f"{label} {v}")
     if e.male_leave is not None:
-        chips.append(f"男性育休 {e.male_leave:.0%}")
+        chips.append(f"男性育休 {pct(e.male_leave)}")
     selection = r.get("selection") or []
     page3 = {
         "stats": stats[:6],
         "chips": [_clip(c, 26) for c in chips[:6]],
         "welfare": [_clip(wname, 20), _clip(wdetail, 64)] if wname else [],
-        "jobs": [[_clip(n, 14), _clip(d, 58)] for n, d in job_list(r)[:3]],
+        "jobs": job_rows(job_list(r)),
         "selection": [_clip(str(x), 10) for x in (selection if isinstance(selection, list) else [selection])][:6],
     }
     return {"rank": rank, "name": e.name, "industry": e.industry, "period": fy_label(e.fy_end), "logo": logo,
-            "recruit_source": f"採用情報など：{r.get('checked', '')}時点の同社採用ページより" if r else "",
+            "recruit_source": recruit_source(r),
             "pages": [page1, page2, page3]}

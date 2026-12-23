@@ -162,7 +162,7 @@ def test_post_text_and_outputs(tmp_path):
     assert ("年間休日", "125日") in p3["stats"] and ("初任給", "265,000円") in p3["stats"]
     assert "夏季・年末年始 各9連休" in p3["chips"]
     assert p3["selection"] == ["ES", "適性検査", "面接", "内定"]
-    assert p3["jobs"] == [["機械設計", ""], ["技術営業", ""]]
+    assert p3["jobs"] == [["職種", "機械設計、技術営業"]]
     assert [x[0] for x in p2["salary_trend"]] == ["2024", "2025", "2026"]
     assert p2["business"] == "精密測定機器を作っています。"
     assert p1["highlights"][0] == ("平均年収", "782万円") and card["logo"] == ""
@@ -241,7 +241,10 @@ def test_transfer_jobs_detail_welfare_and_first_page(tmp_path):
     p1, _, p3 = employers.card_data(e, 1)["pages"]
     assert p1["catch"] == "転勤なしの測定機器メーカー" and p1["welfare"] == "住宅手当 月3万円"
     assert ("転勤", "原則なし") in p3["stats"] and "転勤：本社と松本工場のみ" in p3["chips"]
-    assert p3["jobs"][0] == ["機械設計", "装置を3D CADで設計"]
+    assert p3["jobs"] == [["機械設計", "装置を3D CADで設計"], ["ほかの職種", "技術営業"]]
+    assert ("転勤", "原則なし") in p3["stats"]
+    assert employers.recruit_source({"source": "マイナビ2027", "checked": "2026-12-23"}) == \
+        "採用情報など：2026-12-23時点のマイナビ2027より"
     # catch が無ければデータから見出しを作る
     e.recruit = {k: v for k, v in r.items() if k != "catch"}
     assert employers.catch_copy(e).startswith("平均年収782万円")

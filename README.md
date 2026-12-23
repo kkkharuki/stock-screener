@@ -166,3 +166,8 @@ node make_cards.js output/employers/cards.json   # Instagram 用画像（1080×1
 - 対象の条件は `config.toml` の `[employers]` で変えられます
 - 平均年収は提出会社（単体）の正社員の平均（賞与を含む）です。持株会社は本社の少人数の値になるため、既定では除外します
 - 公開前に、元の資料で数字を必ず確認してください。採用情報は就職サイトの文章を写さず、事実だけを出典付きで書きます
+
+### 1社だけ手で作る（API キーなし）
+
+有報の PDF（EDINET）と採用ページを見て `data/manual/<証券コード>_<名前>.toml` に書けば、その1社の画像と投稿文を作れます。
+例：`python find_employers.py --manual data/manual/6432_takeuchi.toml` → `output/employers_manual/`
