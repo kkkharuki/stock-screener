@@ -59,3 +59,16 @@ event_days = 30
 [publish]
 # 出典表記の「○○作成」の部分（チャンネル名など）
 author = "あなたのチャンネル名"
+
+[employers]
+# 隠れ優良企業探し（python find_employers.py）
+# 提出会社の従業員数がこの範囲の会社を対象にする（中小・中堅）
+min_employees = 20
+max_employees = 1000
+# 平均年間給与の下限（円）
+min_salary = 5000000
+# 持株会社（本社の少人数だけの平均年収になる）を除く
+exclude_holding = true
+# 資本金（百万円）がこれ以下の会社だけ有報をダウンロードする（初回の時間短縮。0 で全社）
+max_capital_mil = 5000
+top_n = 30

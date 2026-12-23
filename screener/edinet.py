@@ -119,7 +119,7 @@ class EdinetClient:
 
 # ------------------------------------------------------------ EDINET コードリスト（業種・決算日）
 def load_codelist(cache_dir: Path, max_age_days: int = 7) -> dict[str, dict]:
-    """{証券コード5桁: {"name", "industry", "fy_end"}}。API キー不要の公開ファイル。"""
+    """{証券コード5桁: {"name", "industry", "fy_end", "capital"(百万円)}}。API キー不要の公開ファイル。"""
     import requests
 
     f = Path(cache_dir) / "Edinetcode.zip"
@@ -142,7 +142,7 @@ def parse_codelist(zip_bytes: bytes) -> dict[str, dict]:
         sec = r[idx["証券コード"]].strip() if len(r) > idx["証券コード"] else ""
         if sec:
             out[sec] = {"name": r[idx["提出者名"]], "industry": r[idx["提出者業種"]],
-                        "fy_end": r[idx["決算日"]]}
+                        "fy_end": r[idx["決算日"]], "capital": r[idx["資本金"]].strip()}
     return out
 
 
