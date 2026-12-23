@@ -142,7 +142,8 @@ def parse_codelist(zip_bytes: bytes) -> dict[str, dict]:
         sec = r[idx["証券コード"]].strip() if len(r) > idx["証券コード"] else ""
         if sec:
             out[sec] = {"name": r[idx["提出者名"]], "industry": r[idx["提出者業種"]],
-                        "fy_end": r[idx["決算日"]], "capital": r[idx["資本金"]].strip()}
+                        "fy_end": r[idx["決算日"]], "capital": r[idx["資本金"]].strip(),
+                        "location": r[idx["所在地"]].strip()}
     return out
 
 

@@ -37,7 +37,14 @@ def demo_employers() -> list[employers.Employer]:
         E("0001", "サンプル精機（架空）", "精密機器", "2026-03-31", employees=420, salary=7_820_000, age=41.2,
           tenure=17.5, female_managers=0.12, male_leave=0.85, roe=0.13, equity_ratio=0.72,
           business="半導体製造装置向けの精密測定機器を開発・製造しています。主力の膜厚測定装置は国内外の半導体メーカーに採用されています。",
-          recruit={"annual_holidays": 125, "long_holidays": "夏季・年末年始 各9連休", "bonus": "年2回（昨年度実績 5.2か月分）",
+          business_long="半導体製造装置向けの精密測定機器を開発・製造しています。主力の膜厚測定装置は国内外の半導体メーカーに採用され、"
+                        "売上の約6割が海外向けです。設計から製造、保守サービスまでを自社で手がけています。",
+          location="長野県松本市", employees_consol=610, wage_gap=0.78,
+          sales={2022: 182e8, 2023: 201e8, 2024: 196e8, 2025: 224e8, 2026: 251e8},
+          profit={2022: 15.2e8, 2023: 18.9e8, 2024: 14.1e8, 2025: 21.5e8, 2026: 26.3e8},
+          employee_history={2022: 372, 2023: 385, 2024: 398, 2025: 405, 2026: 420},
+          recruit={"founded": "1968年", "strength": "膜厚測定装置で国内シェア上位（同社発表）", "overtime": "月平均12時間",
+                   "paid_leave": "78%", "annual_holidays": 125, "long_holidays": "夏季・年末年始 各9連休", "bonus": "年2回（昨年度実績 5.2か月分）",
                    "starting_salary": {"2024": 235000, "2025": 250000, "2026": 265000},
                    "jobs": ["機械設計", "ソフトウェア開発", "技術営業"],
                    "selection": ["エントリーシート", "適性検査", "一次面接", "最終面接", "内定"],
@@ -100,7 +107,12 @@ def main() -> int:
         posts += [f"## {e.name}", "", f"書類: https://disclosure2.edinet-fsa.go.jp/（書類管理番号 {e.doc_id}）"
                   if e.doc_id else "", "", "```", employers.post_text(e), "```", ""]
     (out / "posts.md").write_text("\n".join(posts), encoding="utf-8")
-    cards = {"author": author, "items": [employers.card_data(e, i) for i, e in enumerate(top[:10], 1)]}
+    # 採用情報が少ない会社は画像にすると中身が薄くなるので、6項目中4項目以上を調べた会社だけ画像にする
+    ready = [(i, e) for i, e in enumerate(top, 1) if len(employers.missing_recruit(e)) <= 2]
+    cards = {"author": author, "items": [employers.card_data(e, i) for i, e in ready[:10]]}
+    if len(ready) < min(10, len(top)):
+        print(f"※ 画像は採用情報を4項目以上調べた {len(ready)} 社だけ作ります。"
+              f"残りは {out / 'research.md'} を見て data/employer_notes.toml に記入してください")
     (out / "cards.json").write_text(json.dumps(cards, ensure_ascii=False, indent=1), encoding="utf-8")
 
     print((out / "list.md").read_text(encoding="utf-8"))

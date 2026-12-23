@@ -36,12 +36,21 @@ BASE_ROWS = [
     ("jpcrp_cor:EquityToAssetRatioSummaryOfBusinessResults", "自己資本比率", "CurrentYearInstant", "0.62"),
     ("jpcrp_cor:RatioOfFemaleEmployeesInManagerialPositionsMetricsOfReportingCompany",
      "管理職に占める女性労働者の割合", "FilingDateInstant", "0.083"),
+    ("jpcrp_cor:NetSalesSummaryOfBusinessResults", "売上高", "CurrentYearDuration", "25,100,000,000"),
+    ("jpcrp_cor:NetSalesSummaryOfBusinessResults", "売上高", "Prior1YearDuration", "22,400,000,000"),
+    ("jpcrp_cor:NetSalesSummaryOfBusinessResults", "売上高", "CurrentYearDuration_NonConsolidatedMember", "1"),
+    ("jpcrp030000-asr_E99999-000:OriginalProfitSummaryOfBusinessResults", "親会社株主に帰属する当期純利益",
+     "CurrentYearDuration", "2,630,000,000"),
+    ("jpcrp030000-asr_E99999-000:OriginalRatioSummaryOfBusinessResults", "売上高経常利益率",
+     "CurrentYearDuration", "0.12"),
+    ("jpcrp_cor:WagesBetweenMaleAndFemaleWorkersAllWorkersMetricsOfReportingCompany",
+     "労働者の男女の賃金の差異（全労働者）", "FilingDateInstant", "78.0"),
     ("jpcrp_cor:DescriptionOfBusinessTextBlock", "事業の内容 [テキストブロック]", "FilingDateInstant",
      "３【事業の内容】 当社グループは、当社及び子会社3社で構成され、産業用ロボットの開発・製造・販売を主な事業としています。"
      "製品は自動車・電子部品メーカーの生産ラインで使われています。" + "あ" * 300),
 ]
 DOC = {"docID": "S100TEST", "periodEnd": "2026-03-31", "filerName": "テスト工業株式会社"}
-INFO = {"name": "テスト工業株式会社", "industry": "機械", "capital": "1200"}
+INFO = {"name": "テスト工業株式会社", "industry": "機械", "capital": "1200", "location": "長野県松本市中央1-1"}
 
 
 def test_build_employer_reads_employee_section():
@@ -56,6 +65,12 @@ def test_build_employer_reads_employee_section():
     # 事業の内容：見出しを除き、文の切れ目で切る
     assert e.business.startswith("当社グループは、当社及び子会社3社で構成され")
     assert e.business.endswith("使われています。") and len(e.business) <= 200
+    assert len(e.business_long) <= 320
+    # 業績の推移は連結を優先し、「率」の項目は拾わない。年度に直す
+    assert e.sales == {2025: 22.4e9, 2026: 25.1e9}
+    assert e.profit == {2026: 2.63e9}
+    assert e.employee_history == {2024: 400, 2026: 480}
+    assert abs(e.wage_gap - 0.78) < 1e-9 and e.location == "長野県松本市中央1-1"
 
 
 def test_label_fallback_and_units():
@@ -143,8 +158,12 @@ def test_post_text_and_outputs(tmp_path):
     assert "2026-12-23時点の同社採用ページより" in text
 
     card = employers.card_data(e, 1)
-    assert ("年間休日", "125日") in card["stats"] and ("初任給", "265,000円") in card["stats"]
-    assert "夏季・年末年始 各9連休" in card["extra"]
+    p1, p2 = card["pages"]
+    assert ("年間休日", "125日") in p2["stats"] and ("初任給", "265,000円") in p2["stats"]
+    assert "夏季・年末年始 各9連休" in p2["chips"]
+    assert p2["selection"] == ["ES", "適性検査", "面接", "内定"] and p2["jobs"] == "機械設計、技術営業"
+    assert [x[0] for x in p2["salary_trend"]] == ["2024", "2025", "2026"]
+    assert p1["business"] == "精密測定機器を作っています。"
 
     other = mk("B", 6_000_000, 10)
     employers.write_markdown([e, other], tmp_path / "list.md", "出典テスト")
@@ -181,3 +200,22 @@ def test_fetch_employers_with_capital_filter():
     out = employers.fetch_employers(FakeEdinet(docs), codes, scan_days=40, max_capital_mil=5000, verbose=False)
     assert [e.ticker for e in out] == ["9999"]
     assert out[0].salary == 7_450_000
+
+
+def test_company_details_and_helpers():
+    e = mk("A", 7_820_000, 17.5, location="東京都千代田区丸の内1-1", equity_ratio=0.72,
+           sales={2025: 224e8, 2026: 251e8}, profit={2026: -3.2e8}, employee_history={2025: 400, 2026: 420},
+           recruit={"founded": "1968年", "strength": "国内シェア上位", "overtime": "月12時間"})
+    lines = employers.company_lines(e)
+    assert "本社 東京都千代田区丸の内1-1" in lines and "設立 1968年" in lines
+    assert "売上高 2025年 224億円 → 2026年 251億円" in lines and "純利益 2026年 -3.2億円" in lines
+    assert "従業員数 2025年 400人 → 2026年 420人" in lines
+    text = employers.post_text(e)
+    assert "▼会社の基本情報" in text and "・平均残業：月12時間" in text
+    p1 = employers.card_data(e, 1)["pages"][0]
+    assert ("本社", "東京都千代田区") in p1["facts"] and ("設立", "1968年") in p1["facts"]
+    assert p1["strength"] == "国内シェア上位" and p1["sales"][-1][2] == "251億円"
+    assert employers.oku(8.5e7) == "8,500万円" and employers.oku(1.5e10) == "150億円"
+    assert employers.short_location("前橋市古市町一丁目") == "前橋市"
+    # 任意の項目は「未調査」に数えない
+    assert "設立" not in employers.missing_recruit(e)

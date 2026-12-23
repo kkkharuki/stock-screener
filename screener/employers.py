@@ -39,6 +39,21 @@ EMPLOYEE_ITEMS = {
                         ["管理職に占める女性労働者の割合", "女性管理職比率"]),
     "male_leave": (["RateOfMaleWorkersTakingChildcareLeave", "MaleWorkersTakingChildcareLeave"],
                    ["男性労働者の育児休業取得率"]),
+    # 男性の賃金を100としたときの女性の賃金（全労働者）。0.75 = 75%
+    "wage_gap": (["WagesBetweenMaleAndFemaleWorkersAllWorkers"],
+                 ["男女の賃金の差異（全労働者）", "男女の賃金の差異"]),
+}
+
+# 「主要な経営指標等の推移」の売上・利益。要素名 → 項目名の順に探す（項目名は「率」「1株」を含むものを除く）
+TREND_ITEMS = {
+    "sales": (["NetSalesSummaryOfBusinessResults", "RevenueIFRSSummaryOfBusinessResults",
+               "RevenuesUSGAAPSummaryOfBusinessResults", "OperatingRevenue1SummaryOfBusinessResults"],
+              ["売上高", "売上収益", "営業収益", "経常収益", "営業総収入"]),
+    "profit": (["ProfitLossAttributableToOwnersOfParentSummaryOfBusinessResults",
+                "ProfitLossAttributableToOwnersOfParentIFRSSummaryOfBusinessResults",
+                "NetIncomeLossAttributableToOwnersOfParentUSGAAPSummaryOfBusinessResults",
+                "NetIncomeLossSummaryOfBusinessResults"],
+               ["親会社株主に帰属する当期純利益", "親会社の所有者に帰属する当期利益", "当期純利益", "当期利益"]),
 }
 # 有報の従業員の状況は「提出会社」の値。当期末か提出日時点のコンテキストに入る
 CURRENT = re.compile(r"^(CurrentYear(Instant|Duration)|FilingDateInstant)")
@@ -107,6 +122,35 @@ def _employees(rows: list[Row]) -> tuple[int | None, int | None, dict[int, float
     return (int(nc) if nc is not None else None), (int(c) if c is not None else None), nonconsol
 
 
+def trend(rows: list[Row], key: str) -> dict[int, float]:
+    """{何期前: 値}。連結を優先し、無ければ提出会社（単体）。"""
+    elements, labels = TREND_ITEMS[key]
+
+    def collect(match):
+        for want_consol in (True, False):
+            out = {}
+            for r in rows:
+                if r.value is None or not match(r):
+                    continue
+                m = CTX.match(r.context)
+                if m and bool(m.group(4)) != want_consol:
+                    out.setdefault(int(m.group(2) or 0), r.value)
+            if out:
+                return out
+        return {}
+
+    for el in elements:
+        out = collect(lambda r, el=el: r.element == el)
+        if out:
+            return out
+    for lb in labels:
+        out = collect(lambda r, lb=lb: r.element.endswith("SummaryOfBusinessResults") and lb in r.label
+                      and "率" not in r.label and "1株" not in r.label and "包括" not in r.label)
+        if out:
+            return out
+    return {}
+
+
 def business_summary(rows: list[Row], max_chars: int = 200) -> str:
     """「事業の内容」の文章の冒頭。見出しや空白を詰め、文の切れ目で max_chars 以内に切る。"""
     texts = [r.text for r in rows if r.element.startswith("DescriptionOfBusiness") and r.text.strip()]
@@ -142,7 +186,13 @@ class Employer:
     roe: float | None = None
     equity_ratio: float | None = None
     employee_growth: float | None = None    # 提出会社の従業員数の伸び（直近3期）
-    business: str = ""                      # 事業の内容（有報の文章の冒頭）
+    wage_gap: float | None = None           # 男女の賃金の差異（全労働者。男性=100% に対する女性の割合）
+    location: str = ""                      # 本店所在地（EDINET コードリスト）
+    business: str = ""                      # 事業の内容（有報の文章の冒頭・短い）
+    business_long: str = ""                 # 事業の内容（長め。画像の1枚目用）
+    sales: dict = field(default_factory=dict)            # {年度: 売上高（円）} 直近5期
+    profit: dict = field(default_factory=dict)           # {年度: 当期純利益（円）}
+    employee_history: dict = field(default_factory=dict)  # {年度: 提出会社の従業員数}
     notes: list[str] = field(default_factory=list)
     recruit: dict = field(default_factory=dict)  # 採用情報（data/employer_notes.toml から）
 
@@ -160,6 +210,7 @@ def build_employer(ticker: str, doc: dict, rows: list[Row], code_info: dict | No
         setattr(e, key, _pick(rows, els, lbs))
     # 比率は XBRL では小数（0.15）。% 表記で入っていても読めるようにする
     e.female_managers = _ratio(e.female_managers)
+    e.wage_gap = _ratio(e.wage_gap)
     if e.male_leave is not None and e.male_leave > 3:   # 育休取得率は 100% を超えることがある（1.2 = 120%）
         e.male_leave /= 100
     if e.salary is not None and e.salary < 100_000:  # 千円単位で書かれている場合
@@ -182,6 +233,13 @@ def build_employer(ticker: str, doc: dict, rows: list[Row], code_info: dict | No
     e.equity_ratio = _ratio(series(facts, "equity_ratio").get(0))
 
     e.business = business_summary(rows)
+    e.business_long = business_summary(rows, 320)
+    e.location = info.get("location", "")
+    fy = int(e.fy_end[:4]) if e.fy_end[:4].isdigit() else None
+    if fy:
+        e.sales = {fy - n: v for n, v in sorted(trend(rows, "sales").items(), reverse=True)}
+        e.profit = {fy - n: v for n, v in sorted(trend(rows, "profit").items(), reverse=True)}
+        e.employee_history = {fy - n: int(v) for n, v in sorted(hist.items(), reverse=True)}
     if e.employees is not None and e.employees_consol and e.employees < e.employees_consol * 0.1:
         e.notes.append("持株会社の可能性（提出会社の人数が連結の1割未満。平均年収は本社の少人数の値）")
     return e
@@ -222,6 +280,22 @@ RECRUIT_FIELDS = {
     "jobs": "職種",
     "selection": "選考の流れ",
 }
+
+
+# 任意の項目（書いてあれば表示する。未調査の一覧には出さない）
+COMPANY_FIELDS = {"founded": "設立", "strength": "強み・特徴"}          # 1枚目（会社紹介）
+WORK_FIELDS = {"overtime": "平均残業", "paid_leave": "有給取得", "remote": "働き方", "welfare": "福利厚生"}  # 2枚目
+
+
+def optional_items(e: Employer, spec: dict[str, str]) -> list[tuple[str, str]]:
+    out = []
+    for key, label in spec.items():
+        v = e.recruit.get(key)
+        if isinstance(v, list):
+            v = "、".join(map(str, v))
+        if v not in (None, ""):
+            out.append((label, str(v)))
+    return out
 
 
 def load_recruit_notes(path: Path) -> dict[str, dict]:
@@ -336,6 +410,52 @@ def _man(yen: float) -> str:
     return f"{yen / 10_000:,.0f}万円"
 
 
+def oku(yen: float) -> str:
+    """金額を「123億円」「8,500万円」の形に。"""
+    if abs(yen) >= 1e8:
+        v = yen / 1e8
+        return f"{v:,.0f}億円" if abs(v) >= 100 else f"{v:,.1f}億円"
+    return f"{yen / 1e4:,.0f}万円"
+
+
+def trend_line(d: dict, fmt) -> str:
+    return " → ".join(f"{y}年 {fmt(v)}" for y, v in sorted(d.items()))
+
+
+def company_lines(e: Employer) -> list[str]:
+    """会社の基本情報（一覧・投稿文用）。"""
+    out = []
+    if e.location:
+        out.append(f"本社 {e.location}")
+    for label, v in optional_items(e, COMPANY_FIELDS):
+        out.append(f"{label} {v}")
+    if e.sales:
+        out.append(f"売上高 {trend_line(e.sales, oku)}")
+    if e.profit:
+        out.append(f"純利益 {trend_line(e.profit, oku)}")
+    if len(e.employee_history) >= 2:
+        out.append(f"従業員数 {trend_line(e.employee_history, lambda v: f'{v:,}人')}")
+    if e.equity_ratio is not None:
+        out.append(f"自己資本比率 {e.equity_ratio:.0%}")
+    return out
+
+
+def work_lines(e: Employer) -> list[str]:
+    """働く環境（有報の数字）。"""
+    out = [f"従業員 {e.employees:,}人", f"平均年収 {_man(e.salary)}"]
+    if e.tenure:
+        out.append(f"平均勤続 {e.tenure:g}年")
+    if e.age:
+        out.append(f"平均年齢 {e.age:g}歳")
+    if e.female_managers is not None:
+        out.append(f"女性管理職 {e.female_managers:.0%}")
+    if e.male_leave is not None:
+        out.append(f"男性育休 {e.male_leave:.0%}")
+    if e.wage_gap is not None:
+        out.append(f"男女の賃金差（男性=100）女性 {e.wage_gap:.0%}")
+    return out
+
+
 def write_markdown(emps: list[Employer], path: Path, credit: str, top_n: int = 30) -> None:
     """一覧表と、会社ごとの詳細（事業内容・働く環境・採用情報）。"""
     lines = ["# 隠れ優良企業リスト（上場・中小中堅）", "",
@@ -351,19 +471,13 @@ def write_markdown(emps: list[Employer], path: Path, credit: str, top_n: int = 3
     lines.append("")
     for i, e in enumerate(emps[:top_n], 1):
         lines += [f"## {i}. {e.name}（{e.ticker}・{e.industry}）", ""]
-        lines.append(f"**どんな会社か**：{e.business or '（有報から取得できず）'}")
+        lines.append(f"**どんな会社か**：{e.business_long or e.business or '（有報から取得できず）'}")
         lines.append("")
+        lines.append("**会社の基本情報**")
+        lines += [f"- {x}" for x in company_lines(e)] + [""]
         lines.append(f"**働く環境**（{fy_label(e.fy_end)} 有価証券報告書・提出会社）")
-        env = [f"従業員 {e.employees:,}人", f"平均年収 {_man(e.salary)}"]
-        if e.tenure:
-            env.append(f"平均勤続 {e.tenure:g}年")
-        if e.age:
-            env.append(f"平均年齢 {e.age:g}歳")
-        if e.female_managers is not None:
-            env.append(f"女性管理職 {e.female_managers:.0%}")
-        if e.male_leave is not None:
-            env.append(f"男性育休 {e.male_leave:.0%}")
-        lines += [f"- {x}" for x in env] + [""]
+        lines += [f"- {x}" for x in work_lines(e)]
+        lines += [f"- {k}：{v}" for k, v in optional_items(e, WORK_FIELDS)] + [""]
         items = recruit_items(e)
         if items:
             src = e.recruit.get("source", "")
@@ -399,58 +513,93 @@ def write_research_sheet(emps: list[Employer], path: Path, top_n: int = 30) -> N
 
 
 def post_text(e: Employer, credit_short: str = "出典:EDINET(金融庁)をもとに作成") -> str:
-    """X / Instagram 向けの紹介文（1社分）。"""
-    lines = [f"【従業員{e.employees:,}人で、平均年収{_man(e.salary)}】",
-             f"{e.name}（{e.industry}）", ""]
+    """X / Instagram 向けの紹介文（1社分）。画像2枚に合わせて「会社」「働く環境・採用」の順に書く。"""
+    lines = [f"【従業員{e.employees:,}人で、平均年収{_man(e.salary)}】", f"{e.name}（{e.industry}）", ""]
     if e.business:
         lines += [f"▼どんな会社？\n{e.business}", ""]
-    lines.append("▼働く環境")
-    lines.append(f"・平均年収 {_man(e.salary)}")
-    if e.tenure:
-        lines.append(f"・平均勤続 {e.tenure:g}年")
-    if e.age:
-        lines.append(f"・平均年齢 {e.age:g}歳")
-    if e.female_managers is not None:
-        lines.append(f"・女性管理職 {e.female_managers:.0%}")
-    if e.male_leave is not None:
-        lines.append(f"・男性育休 {e.male_leave:.0%}")
+    comp = company_lines(e)
+    if comp:
+        lines += ["▼会社の基本情報"] + [f"・{x}" for x in comp] + [""]
+    lines += ["▼働く環境"] + [f"・{x}" for x in work_lines(e)]
+    lines += [f"・{k}：{v}" for k, v in optional_items(e, WORK_FIELDS)]
     items = recruit_items(e)
     if items:
         lines += ["", "▼採用情報"] + [f"・{k}：{v}" for k, v in items]
     lines += ["", f"{fy_label(e.fy_end)} 有価証券報告書より。{credit_short}"]
-    if items:
-        lines.append(f"採用情報は{e.recruit.get('checked', '')}時点の同社採用ページより")
+    if e.recruit:
+        lines.append(f"採用情報などは{e.recruit.get('checked', '')}時点の同社採用ページより")
     lines += ["※就職・転職先の候補としての紹介です。株式の売買を勧めるものではありません",
               "#隠れ優良企業 #就活 #28卒 #転職"]
     return "\n".join(lines)
 
 
+def short_location(addr: str) -> str:
+    """住所を市区町村まで（例：東京都千代田区丸の内… → 東京都千代田区、前橋市古市町… → 前橋市）。"""
+    m = re.match(r"^(.{2,3}?[都道府県])?(.+?[市区町村])", addr)
+    return (m.group(1) or "") + m.group(2) if m else addr[:12]
+
+
+def _clip(text: str, n: int) -> str:
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
 def card_data(e: Employer, rank: int) -> dict:
-    """画像カード（make_cards.js）用のデータ。"""
+    """画像カード（make_cards.js）用のデータ。1枚目＝どんな会社か、2枚目＝働く環境と採用情報。"""
+    r = e.recruit
+    # 1枚目
+    facts = []
+    if e.location:
+        facts.append(("本社", short_location(e.location)))
+    for label, v in optional_items(e, COMPANY_FIELDS):
+        if label == "設立":
+            facts.append((label, v))
+    facts.append(("従業員", f"{e.employees:,}人" + (f"（連結 {e.employees_consol:,}人）" if e.employees_consol else "")))
+    if e.equity_ratio is not None:
+        facts.append(("自己資本比率", f"{e.equity_ratio:.0%}"))
+    page1 = {
+        "business": _clip(e.business_long or e.business, 170),
+        "strength": _clip(str(r.get("strength", "")), 70),
+        "facts": facts[:4],
+        "sales": [[str(y), v, oku(v)] for y, v in sorted(e.sales.items())],
+        "profit": [[str(y), v, oku(v)] for y, v in sorted(e.profit.items())],
+    }
+    # 2枚目
     stats = [("平均年収", _man(e.salary))]
     if e.tenure:
         stats.append(("平均勤続", f"{e.tenure:g}年"))
-    r = e.recruit
+    if e.age:
+        stats.append(("平均年齢", f"{e.age:g}歳"))
     if r.get("annual_holidays"):
         v = r["annual_holidays"]
         stats.append(("年間休日", f"{v}日" if isinstance(v, int) else str(v)))
     latest, _ = starting_salary_lines(r)
     if latest:
         stats.append(("初任給", latest.split("（")[0]))
-    if len(stats) < 4 and e.age:
-        stats.append(("平均年齢", f"{e.age:g}歳"))
-    if len(stats) < 4:
+    if len(stats) < 6:
         stats.append(("従業員", f"{e.employees:,}人"))
-    extra = []
+    chips = []
     if r.get("long_holidays"):
-        extra.append(str(r["long_holidays"]))
+        chips.append(str(r["long_holidays"]))
     if r.get("bonus"):
-        extra.append(f"賞与 {r['bonus']}")
+        chips.append(f"賞与 {r['bonus']}")
+    for label, v in optional_items(e, WORK_FIELDS):
+        chips.append(f"{label} {v}")
     if e.male_leave is not None:
-        extra.append(f"男性育休 {e.male_leave:.0%}")
+        chips.append(f"男性育休 {e.male_leave:.0%}")
     if e.female_managers is not None:
-        extra.append(f"女性管理職 {e.female_managers:.0%}")
-    business = e.business if len(e.business) <= 90 else e.business[:88] + "…"
-    return {"rank": rank, "name": e.name, "industry": e.industry, "business": business,
-            "stats": stats[:4], "extra": extra[:4], "period": fy_label(e.fy_end),
-            "recruit_source": f"採用情報：{r.get('checked', '')}時点の同社採用ページより" if r else ""}
+        chips.append(f"女性管理職 {e.female_managers:.0%}")
+    ss = r.get("starting_salary")
+    salary_trend = ([[str(y), ss[y], f"{ss[y] / 10_000:.1f}万円"] for y in sorted(ss, key=str)]
+                    if isinstance(ss, dict) and len(ss) >= 2 else [])
+    jobs = r.get("jobs") or []
+    selection = r.get("selection") or []
+    page2 = {
+        "stats": stats[:6],
+        "chips": [_clip(c, 28) for c in chips[:6]],
+        "salary_trend": salary_trend,
+        "jobs": _clip("、".join(jobs) if isinstance(jobs, list) else str(jobs), 60),
+        "selection": [_clip(str(x), 10) for x in (selection if isinstance(selection, list) else [selection])][:6],
+    }
+    return {"rank": rank, "name": e.name, "industry": e.industry, "period": fy_label(e.fy_end),
+            "recruit_source": f"採用情報など：{r.get('checked', '')}時点の同社採用ページより" if r else "",
+            "pages": [page1, page2]}
