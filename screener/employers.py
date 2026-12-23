@@ -301,6 +301,35 @@ def job_list(r: dict) -> list[tuple[str, str]]:
     return [(n, d) for n, d in out if n]
 
 
+def recommend(r: dict) -> dict:
+    """こんな人におすすめ。
+    majors   … 対象の学部・学科（募集要項に書いてある事実）
+    licenses … 資格。licenses_basis = "募集要項" なら会社の指定・歓迎、それ以外は作成者の見立て
+    people   … どんな人に合いそうか（作成者の見立て）"""
+    rec = r.get("recommend") or {}
+    as_list = lambda v: [str(x) for x in v] if isinstance(v, list) else ([str(v)] if v else [])
+    basis = str(rec.get("licenses_basis", "見立て"))
+    return {
+        "majors": as_list(rec.get("majors")),
+        "majors_note": str(rec.get("majors_note", "")),
+        "licenses": as_list(rec.get("licenses")),
+        "licenses_label": "歓迎・必要な資格（募集要項）" if basis == "募集要項" else "あると役立ちそうな資格（編集部の見立て）",
+        "people": str(rec.get("people", "")),
+    }
+
+
+def recommend_lines(r: dict) -> list[str]:
+    rc = recommend(r)
+    out = []
+    if rc["majors"]:
+        out.append("対象の学部・学科（募集要項）：" + "、".join(rc["majors"]) + (f"（{rc['majors_note']}）" if rc["majors_note"] else ""))
+    if rc["licenses"]:
+        out.append(f"{rc['licenses_label']}：" + "、".join(rc["licenses"]))
+    if rc["people"]:
+        out.append(f"こんな人に合いそう（編集部の見立て）：{rc['people']}")
+    return out
+
+
 def welfare_highlight(r: dict) -> tuple[str, str]:
     """(名前, 説明)。welfare_highlight は文字列か {name = "…", detail = "…"}。"""
     v = r.get("welfare_highlight")
@@ -511,6 +540,9 @@ def write_markdown(emps: list[Employer], path: Path, credit: str, top_n: int = 3
         lines.append(f"**働く環境**（{fy_label(e.fy_end)} 有価証券報告書・提出会社）")
         lines += [f"- {x}" for x in work_lines(e)]
         lines += [f"- {k}：{v}" for k, v in optional_items(e, WORK_FIELDS)] + [""]
+        rec = recommend_lines(e.recruit)
+        if rec:
+            lines += ["**こんな人におすすめ**"] + [f"- {x}" for x in rec] + [""]
         items = recruit_items(e)
         if items:
             src = e.recruit.get("source", "")
@@ -558,6 +590,9 @@ def post_text(e: Employer, credit_short: str = "出典:EDINET(金融庁)をも�
     items = recruit_items(e)
     if items:
         lines += ["", "▼採用情報"] + [f"・{k}：{v}" for k, v in items]
+    rec = recommend_lines(e.recruit)
+    if rec:
+        lines += ["", "▼こんな人におすすめ"] + [f"・{x}" for x in rec]
     lines += ["", f"{fy_label(e.fy_end)} 有価証券報告書より。{credit_short}"]
     if e.recruit:
         lines.append(recruit_source(e.recruit))
@@ -692,7 +727,11 @@ def card_data(e: Employer, rank: int, logo: str = "") -> dict:
         "teaser": _clip(e.business, 60),
         "welfare": _clip(wname, 24),
         "location": short_location(e.location) if e.location else "",
+        "recommend": {**(rc := recommend(r)), "majors": [_clip(x, 12) for x in rc["majors"][:6]],
+                      "licenses": [_clip(x, 16) for x in rc["licenses"][:4]], "people": _clip(rc["people"], 44)},
     }
+    if rc["majors"] or rc["licenses"] or rc["people"]:
+        page1["highlights"] = page1["highlights"][:3]    # おすすめ欄の場所を空ける
     # 2枚目：どんな会社か
     facts = []
     if e.location:

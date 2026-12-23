@@ -255,3 +255,20 @@ def test_transfer_jobs_detail_welfare_and_first_page(tmp_path):
     assert employers.find_logo(e, logos) == ""
     (logos / "A.png").write_bytes(b"x")
     assert employers.find_logo(e, logos).endswith("A.png")
+
+
+def test_recommend_separates_posting_facts_from_own_view():
+    r = {"recommend": {"majors": ["機械", "電気電子"], "majors_note": "理系全般応募可",
+                       "licenses": ["TOEIC"], "people": "海外とつながりたい人"}}
+    e = mk("A", 7_000_000, 15, recruit=r)
+    lines = employers.recommend_lines(e.recruit)
+    assert lines[0] == "対象の学部・学科（募集要項）：機械、電気電子（理系全般応募可）"
+    assert lines[1] == "あると役立ちそうな資格（編集部の見立て）：TOEIC"
+    assert lines[2] == "こんな人に合いそう（編集部の見立て）：海外とつながりたい人"
+    assert "▼こんな人におすすめ" in employers.post_text(e)
+    p1 = employers.card_data(e, 1)["pages"][0]
+    assert p1["recommend"]["majors"] == ["機械", "電気電子"] and len(p1["highlights"]) <= 3
+    # 会社が指定している資格なら「募集要項」と表示する
+    r["recommend"]["licenses_basis"] = "募集要項"
+    assert employers.recommend_lines(r)[1].startswith("歓迎・必要な資格（募集要項）")
+    assert employers.recommend_lines({}) == []

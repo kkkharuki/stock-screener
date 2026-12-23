@@ -41,6 +41,16 @@ h1 { font-size: 64px; line-height: 1.15; margin-top: 6px; }
 .pill { display: inline-block; margin-top: 26px; background: #fff4dc; color: #7a4b00; font-size: 27px; padding: 12px 22px; border-radius: 14px; }
 .pill b { margin-right: 10px; }
 .teaser { margin-top: 18px; font-size: 26px; color: #3a4357; line-height: 1.5; }
+.rec { margin-top: 24px; background: #fff; border-radius: 16px; padding: 18px 26px; box-shadow: 0 2px 10px rgba(20,30,60,.06); }
+.rec .t { font-size: 26px; font-weight: bold; color: #1f4fbf; margin-bottom: 8px; }
+.rec .l { font-size: 19px; color: #566074; margin-top: 8px; }
+.rec .tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.rec .tags span { background: #e4ebf8; color: #1f3f8f; font-size: 22px; padding: 5px 14px; border-radius: 999px; }
+.rec .tags.lic span { background: #e7f5ee; color: #17603f; }
+.rec .p { font-size: 23px; margin-top: 4px; }
+.compact .catch { margin-top: 26px; font-size: 44px; } .compact .hl { margin-top: 22px; gap: 10px; }
+.compact .hl .row { padding: 12px 30px; } .compact .hl .v { font-size: 46px; } .compact .pill { margin-top: 18px; }
+.compact .next { margin-top: 10px; }
 .next { margin-top: 18px; font-size: 26px; color: #1f4fbf; text-align: right; }
 /* 3枚目 */
 .job { display: grid; grid-template-columns: 210px 1fr; gap: 6px 18px; padding: 10px 0; border-bottom: 1px solid #e6e9f0; }
@@ -114,16 +124,27 @@ function foot(it) {
     ※就職・転職先の候補としての紹介です。株式の売買を勧めるものではありません</div>`;
 }
 
+function recBox(rc) {
+  if (!rc || !(rc.majors.length || rc.licenses.length || rc.people)) return '';
+  const tags = (xs, cls = '') => `<div class="tags ${cls}">${xs.map(x => `<span>${esc(x)}</span>`).join('')}</div>`;
+  return `<div class="rec"><div class="t">こんな人におすすめ</div>
+    ${rc.majors.length ? `<div class="l">対象の学部・学科（募集要項）${rc.majors_note ? '　' + esc(rc.majors_note) : ''}</div>${tags(rc.majors)}` : ''}
+    ${rc.licenses.length ? `<div class="l">${esc(rc.licenses_label)}</div>${tags(rc.licenses, 'lic')}` : ''}
+    ${rc.people ? `<div class="l">こんな人に合いそう（編集部の見立て）</div><div class="p">${esc(rc.people)}</div>` : ''}</div>`;
+}
+
 function page1(it) {
   const p = it.pages[0];
   const rows = p.highlights.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join('');
-  return `${header(it, 1, true)}
+  const rec = recBox(p.recommend);
+  return `<div class="${rec ? 'compact' : ''}" style="display:contents">${header(it, 1, true)}
     <div class="catch">${esc(p.catch)}</div>
     ${rows ? `<div class="hl">${rows}</div>` : ''}
     ${p.welfare ? `<div><span class="pill"><b>注目の福利厚生</b>${esc(p.welfare)}</span></div>` : ''}
-    ${p.strength ? `<div class="teaser">◆ ${esc(p.strength)}</div>` : (p.teaser ? `<div class="teaser">${esc(p.teaser)}</div>` : '')}
+    ${rec ? '' : p.strength ? `<div class="teaser">◆ ${esc(p.strength)}</div>` : (p.teaser ? `<div class="teaser">${esc(p.teaser)}</div>` : '')}
+    ${rec}
     <div class="next">どんな会社？ →</div>
-    ${foot(it)}`;
+    ${foot(it)}</div>`;
 }
 
 function page2(it) {
