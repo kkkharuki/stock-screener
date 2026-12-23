@@ -1,16 +1,18 @@
-"""「隠れ優良企業」探し：有価証券報告書の【従業員の状況】から、働く場所として良さそうな中小・中堅企業を選ぶ。
+"""「隠れ優良企業」探し：有価証券報告書から中小・中堅企業の働く環境のデータを集め、就活・転職向けにまとめる。
 
 ■ データ: EDINET の有価証券報告書（書類種別 120）の CSV。利用条件は edinet.py の冒頭を参照（PDL1.0・出典の記載が必要）。
 ■ 取り出す項目（提出会社＝単体の値。有報の「第1 企業の概況 › 5 従業員の状況」）
     従業員数・平均年齢・平均勤続年数・平均年間給与
     女性管理職比率・男性の育児休業取得率（2023年3月期以降の有報に記載。無い会社もある）
-  あわせて「主要な経営指標等の推移」から ROE・自己資本比率・従業員数の推移を使う。
+  あわせて「主要な経営指標等の推移」から ROE・自己資本比率・従業員数の推移、「事業の内容」の文章を使う。
+■ 有報に載っていない採用情報（年間休日・大型休暇・初任給とその推移・賞与・職種・選考の流れ）は、
+  各社の採用ページなどで確認して data/employer_notes.toml に書く（load_recruit_notes）。出典と確認日も残す。
 ■ 要素名はタクソノミの名前で探し、見つからなければ CSV の「項目名」（日本語）で探す。
   会社ごとに独自の要素名を使っていることがあるため、項目名での一致を予備にしている。
 
 ■ 注意（発信するとき）
   - 平均年間給与は「提出会社の正社員の平均」で、賞与・基準外賃金を含む。持株会社は少人数の本社だけの数字になる
-  - 「優良」はこのツールの採点基準による評価であり、働きやすさを保証するものではない
+  - 働きやすさを保証するものではない。数字は公開前に元の資料で確認する
   - 特定の株を勧めるものではない（就職・転職先の候補として紹介する）
 """
 from __future__ import annotations
@@ -48,6 +50,7 @@ class Row:
     label: str
     context: str
     value: float | None
+    text: str = ""          # 値の元の文字列（文章ブロック用）
 
 
 def parse_rows(zip_bytes: bytes) -> list[Row]:
@@ -64,7 +67,7 @@ def parse_rows(zip_bytes: bytes) -> list[Row]:
         i_ctx, i_val = header.index("コンテキストID"), header.index("値")
         for r in rows:
             if len(r) > i_val:
-                out.append(Row(r[i_el].split(":")[-1], r[i_lb], r[i_ctx], _value(r[i_val])))
+                out.append(Row(r[i_el].split(":")[-1], r[i_lb], r[i_ctx], _value(r[i_val]), r[i_val]))
     return out
 
 
@@ -104,6 +107,23 @@ def _employees(rows: list[Row]) -> tuple[int | None, int | None, dict[int, float
     return (int(nc) if nc is not None else None), (int(c) if c is not None else None), nonconsol
 
 
+def business_summary(rows: list[Row], max_chars: int = 200) -> str:
+    """「事業の内容」の文章の冒頭。見出しや空白を詰め、文の切れ目で max_chars 以内に切る。"""
+    texts = [r.text for r in rows if r.element.startswith("DescriptionOfBusiness") and r.text.strip()]
+    if not texts:
+        texts = [r.text for r in rows if "事業の内容" in r.label and len(r.text.strip()) > 20]
+    if not texts:
+        return ""
+    t = re.sub(r"<[^>]+>", " ", texts[0])          # HTML のタグが残っている場合に備える
+    t = re.sub(r"\s+", " ", t).strip()
+    t = re.sub(r"^\d*\s*[【\[]?事業の内容[】\]]?\s*", "", t)
+    if len(t) <= max_chars:
+        return t
+    cut = t[:max_chars]
+    end = cut.rfind("。")
+    return cut[: end + 1] if end >= 40 else cut + "…"
+
+
 @dataclass
 class Employer:
     ticker: str
@@ -122,9 +142,9 @@ class Employer:
     roe: float | None = None
     equity_ratio: float | None = None
     employee_growth: float | None = None    # 提出会社の従業員数の伸び（直近3期）
-    score: float = 0.0
-    reasons: list[str] = field(default_factory=list)
+    business: str = ""                      # 事業の内容（有報の文章の冒頭）
     notes: list[str] = field(default_factory=list)
+    recruit: dict = field(default_factory=dict)  # 採用情報（data/employer_notes.toml から）
 
 
 def build_employer(ticker: str, doc: dict, rows: list[Row], code_info: dict | None) -> Employer:
@@ -161,12 +181,13 @@ def build_employer(ticker: str, doc: dict, rows: list[Row], code_info: dict | No
     e.roe = _ratio(roe.get(0))
     e.equity_ratio = _ratio(series(facts, "equity_ratio").get(0))
 
+    e.business = business_summary(rows)
     if e.employees is not None and e.employees_consol and e.employees < e.employees_consol * 0.1:
         e.notes.append("持株会社の可能性（提出会社の人数が連結の1割未満。平均年収は本社の少人数の値）")
     return e
 
 
-# ------------------------------------------------------------ 採点
+# ------------------------------------------------------------ 絞り込み
 DEFAULTS = {
     "max_employees": 1000,     # 提出会社の従業員数がこれ以下を「中小・中堅」とみなす
     "min_employees": 20,       # 少なすぎる会社（持株会社など）は除く
@@ -175,21 +196,12 @@ DEFAULTS = {
 }
 
 
-def _pct_rank(values: list[float], v: float) -> float:
-    """values の中で v 以下の割合（0〜1）。"""
-    if not values:
-        return 0.0
-    return sum(1 for x in values if x <= v) / len(values)
-
-
-def score_all(emps: list[Employer], cfg: dict | None = None) -> list[Employer]:
-    """条件で絞り込んで 0〜100 点で採点し、点数順に返す。
-    配点: 平均年収 35（候補内の順位）・平均勤続 25・自己資本比率 15・ROE 15・女性管理職/男性育休 10
-    年収と勤続は、同じ業種が5社以上あれば「業種の中での順位」も半分加味する（業種による水準差をならすため）。"""
+def select(emps: list[Employer], cfg: dict | None = None) -> list[Employer]:
+    """条件に合う会社を、平均年収の高い順に返す（点数は付けない）。"""
     c = {**DEFAULTS, **(cfg or {})}
     pool = []
     for e in emps:
-        if e.salary is None or e.tenure is None or e.employees is None:
+        if e.salary is None or e.employees is None:
             continue
         if not (c["min_employees"] <= e.employees <= c["max_employees"]):
             continue
@@ -198,42 +210,75 @@ def score_all(emps: list[Employer], cfg: dict | None = None) -> list[Employer]:
         if c["exclude_holding"] and any("持株会社" in n for n in e.notes):
             continue
         pool.append(e)
+    return sorted(pool, key=lambda e: -e.salary)
 
-    sal = [e.salary for e in pool]
-    ten = [e.tenure for e in pool]
-    by_ind: dict[str, list[Employer]] = {}
-    for e in pool:
-        by_ind.setdefault(e.industry, []).append(e)
 
-    for e in pool:
-        peers = by_ind[e.industry]
-        s_rank, t_rank = _pct_rank(sal, e.salary), _pct_rank(ten, e.tenure)
-        if len(peers) >= 5:  # 同業種が少ないと順位が当てにならないので、全体の順位だけを使う
-            s_rank = (s_rank + _pct_rank([p.salary for p in peers], e.salary)) / 2
-            t_rank = (t_rank + _pct_rank([p.tenure for p in peers], e.tenure)) / 2
-        eq = min(max(((e.equity_ratio or 0) - 0.2) / 0.4, 0), 1)       # 20%→0点, 60%以上→満点
-        roe = min(max(((e.roe or 0) - 0.0) / 0.12, 0), 1)              # 0%→0点, 12%以上→満点
-        div = 0.0
-        if e.female_managers is not None:
-            div += min(e.female_managers / 0.2, 1) * 0.5                # 20%以上で満点
-        if e.male_leave is not None:
-            div += min(e.male_leave / 0.8, 1) * 0.5                     # 80%以上で満点
-        e.score = round(35 * s_rank + 25 * t_rank + 15 * eq + 15 * roe + 10 * div, 1)
+# ------------------------------------------------------------ 採用情報（手で調べて書くもの）
+RECRUIT_FIELDS = {
+    "annual_holidays": "年間休日",
+    "long_holidays": "大型休暇",
+    "starting_salary": "初任給",
+    "bonus": "賞与",
+    "jobs": "職種",
+    "selection": "選考の流れ",
+}
 
-        e.reasons = []
-        if s_rank >= 0.8:
-            e.reasons.append(f"平均年収 {e.salary / 10_000:,.0f}万円（候補の中で上位）")
-        if t_rank >= 0.8:
-            e.reasons.append(f"平均勤続 {e.tenure:g}年（長く働く人が多い）")
-        if (e.equity_ratio or 0) >= 0.6:
-            e.reasons.append(f"自己資本比率 {e.equity_ratio:.0%}（財務が安定）")
-        if (e.roe or 0) >= 0.10:
-            e.reasons.append(f"ROE {e.roe:.1%}（稼ぐ力が高い）")
-        if e.female_managers is not None and e.female_managers >= 0.2:
-            e.reasons.append(f"女性管理職 {e.female_managers:.0%}")
-        if e.male_leave is not None and e.male_leave >= 0.8:
-            e.reasons.append(f"男性育休 {e.male_leave:.0%}")
-    return sorted(pool, key=lambda e: -e.score)
+
+def load_recruit_notes(path: Path) -> dict[str, dict]:
+    """data/employer_notes.toml を読む。{4桁コード: {...}}。"""
+    import tomllib
+
+    if not Path(path).exists():
+        return {}
+    data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+    return {str(k): v for k, v in data.items() if isinstance(v, dict)}
+
+
+def apply_recruit_notes(emps: list[Employer], notes: dict[str, dict]) -> None:
+    for e in emps:
+        if e.ticker in notes:
+            e.recruit = notes[e.ticker]
+
+
+def _yen(v) -> str:
+    return f"{v:,.0f}円" if isinstance(v, (int, float)) else str(v)
+
+
+def starting_salary_lines(r: dict) -> tuple[str, str]:
+    """(今年の初任給, 推移の文字列)。starting_salary は数値か {"2025" = 250000, ...}。"""
+    v = r.get("starting_salary")
+    if isinstance(v, dict) and v:
+        years = sorted(v, key=str)
+        latest = f"{_yen(v[years[-1]])}（{years[-1]}年度）"
+        trend = " → ".join(f"{y}年度 {_yen(v[y])}" for y in years) if len(years) >= 2 else ""
+        return latest, trend
+    return (_yen(v) if v not in (None, "") else ""), ""
+
+
+def recruit_items(e: Employer) -> list[tuple[str, str]]:
+    """[(項目名, 内容)]。未記入の項目は除く。"""
+    r = e.recruit
+    out = []
+    for key, label in RECRUIT_FIELDS.items():
+        if key == "starting_salary":
+            latest, trend = starting_salary_lines(r)
+            if latest:
+                out.append((label, latest))
+            if trend:
+                out.append(("初任給の推移", trend))
+            continue
+        v = r.get(key)
+        if isinstance(v, int) and key == "annual_holidays":
+            v = f"{v}日"
+        if isinstance(v, list):
+            v = " → ".join(map(str, v)) if key == "selection" else "、".join(map(str, v))
+        if v not in (None, ""):
+            out.append((label, str(v)))
+    return out
+
+
+def missing_recruit(e: Employer) -> list[str]:
+    return [label for key, label in RECRUIT_FIELDS.items() if e.recruit.get(key) in (None, "", [], {})]
 
 
 # ------------------------------------------------------------ 取得
@@ -274,68 +319,138 @@ def _capital(info: dict) -> float | None:
 
 # ------------------------------------------------------------ 出力
 def save_csv(emps: list[Employer], path: Path) -> None:
-    cols = [f.name for f in fields(Employer)]
+    cols = [f.name for f in fields(Employer) if f.name != "recruit"] + list(RECRUIT_FIELDS) + ["source", "checked"]
     with open(path, "w", newline="", encoding="utf-8-sig") as fp:
         w = csv.writer(fp)
         w.writerow(cols)
         for e in emps:
-            w.writerow([" / ".join(v) if isinstance(v, list) else ("" if v is None else v)
-                        for v in (getattr(e, c) for c in cols)])
+            vals = [getattr(e, c) if hasattr(e, c) else e.recruit.get(c) for c in cols]
+            w.writerow(["" if v is None else " / ".join(map(str, v)) if isinstance(v, list) else v for v in vals])
 
 
 def fy_label(fy_end: str) -> str:
     return f"{fy_end[:4]}年{int(fy_end[5:7])}月期" if len(fy_end) >= 7 and fy_end[5:7].isdigit() else ""
 
 
-def write_markdown(ranked: list[Employer], path: Path, credit: str, top_n: int = 30) -> None:
-    lines = ["# 隠れ優良企業ランキング（上場・中小中堅）", "",
-             "有価証券報告書の【従業員の状況】と財務データから、このツールの基準で採点しました。",
+def _man(yen: float) -> str:
+    return f"{yen / 10_000:,.0f}万円"
+
+
+def write_markdown(emps: list[Employer], path: Path, credit: str, top_n: int = 30) -> None:
+    """一覧表と、会社ごとの詳細（事業内容・働く環境・採用情報）。"""
+    lines = ["# 隠れ優良企業リスト（上場・中小中堅）", "",
+             "有価証券報告書の【従業員の状況】をもとに、平均年収の高い順に並べました（点数は付けていません）。",
              "※ 働きやすさを保証するものではありません。株式の売買を勧めるものでもありません。", "",
-             "| 順位 | 会社 | 業種 | 従業員 | 平均年収 | 平均勤続 | 平均年齢 | 点数 | 理由 |",
-             "|---|---|---|---|---|---|---|---|---|"]
-    for i, e in enumerate(ranked[:top_n], 1):
-        lines.append(f"| {i} | {e.name}（{e.ticker}） | {e.industry} | {e.employees:,}人 | "
-                     f"{e.salary / 10_000:,.0f}万円 | {e.tenure:g}年 | {e.age or '-'}歳 | {e.score} | "
-                     f"{'・'.join(e.reasons) or '-'} |")
-    lines += ["", "## 採点のしかた", "",
+             "| # | 会社 | 業種 | 従業員 | 平均年収 | 平均勤続 | 平均年齢 | 採用情報 |",
+             "|---|---|---|---|---|---|---|---|"]
+    for i, e in enumerate(emps[:top_n], 1):
+        filled = len(RECRUIT_FIELDS) - len(missing_recruit(e))
+        lines.append(f"| {i} | {e.name}（{e.ticker}） | {e.industry} | {e.employees:,}人 | {_man(e.salary)} | "
+                     f"{f'{e.tenure:g}年' if e.tenure else '-'} | {f'{e.age:g}歳' if e.age else '-'} | "
+                     f"{filled}/{len(RECRUIT_FIELDS)} 項目 |")
+    lines.append("")
+    for i, e in enumerate(emps[:top_n], 1):
+        lines += [f"## {i}. {e.name}（{e.ticker}・{e.industry}）", ""]
+        lines.append(f"**どんな会社か**：{e.business or '（有報から取得できず）'}")
+        lines.append("")
+        lines.append(f"**働く環境**（{fy_label(e.fy_end)} 有価証券報告書・提出会社）")
+        env = [f"従業員 {e.employees:,}人", f"平均年収 {_man(e.salary)}"]
+        if e.tenure:
+            env.append(f"平均勤続 {e.tenure:g}年")
+        if e.age:
+            env.append(f"平均年齢 {e.age:g}歳")
+        if e.female_managers is not None:
+            env.append(f"女性管理職 {e.female_managers:.0%}")
+        if e.male_leave is not None:
+            env.append(f"男性育休 {e.male_leave:.0%}")
+        lines += [f"- {x}" for x in env] + [""]
+        items = recruit_items(e)
+        if items:
+            src = e.recruit.get("source", "")
+            chk = e.recruit.get("checked", "")
+            lines.append(f"**採用情報**（{src or '出典未記入'}・{chk or '確認日未記入'}確認）")
+            lines += [f"- {k}：{v}" for k, v in items]
+        missing = missing_recruit(e)
+        if missing:
+            lines.append(f"- 未調査：{'、'.join(missing)}（data/employer_notes.toml に [{e.ticker}] として記入）")
+        for n in e.notes:
+            lines.append(f"- ⚠ {n}")
+        lines.append("")
+    lines += ["## データについて", "",
               "- 対象：提出会社の従業員が一定範囲（既定 20〜1,000人）・平均年収が下限以上・持株会社を除く",
-              "- 平均年収 35点・平均勤続 25点（候補全体と同業種の中での順位）、自己資本比率 15点、ROE 15点、"
-              "女性管理職比率・男性育休取得率 10点",
-              "- 平均年収・勤続は提出会社（単体）の正社員の平均。決算期は会社ごとに異なります", "",
-              credit, ""]
+              "- 平均年収・勤続・年齢は提出会社（単体）の正社員の平均（平均年収は賞与を含む）。決算期は会社ごとに異なります",
+              "- 採用情報は各社の採用ページ等で確認した内容です。年度によって変わるので、応募前に最新の情報を確認してください",
+              "", credit, ""]
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def write_research_sheet(emps: list[Employer], path: Path, top_n: int = 30) -> None:
+    """採用情報の調べもの一覧（未調査の項目と、検索のヒント）。"""
+    lines = ["# 採用情報の調査シート", "",
+             "各社の採用ページ（新卒・中途）で確認して、data/employer_notes.toml に書いてください。",
+             "就職サイトの文章をそのまま写さず、事実（日数・金額など）だけを書き、確認したページの URL を source に残します。", ""]
+    for e in emps[:top_n]:
+        missing = missing_recruit(e)
+        if not missing:
+            continue
+        lines += [f"## {e.name}（{e.ticker}）", f"- 未調査：{'、'.join(missing)}",
+                  f"- 検索：「{e.name} 採用 新卒 募集要項」「{e.name} 初任給」", ""]
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
 def post_text(e: Employer, credit_short: str = "出典:EDINET(金融庁)をもとに作成") -> str:
     """X / Instagram 向けの紹介文（1社分）。"""
-    lines = [f"【従業員{e.employees:,}人で、平均年収{e.salary / 10_000:,.0f}万円】",
-             f"{e.name}（{e.industry}・従業員{e.employees:,}人）", ""]
-    lines.append(f"・平均年収 {e.salary / 10_000:,.0f}万円")
-    lines.append(f"・平均勤続 {e.tenure:g}年")
+    lines = [f"【従業員{e.employees:,}人で、平均年収{_man(e.salary)}】",
+             f"{e.name}（{e.industry}）", ""]
+    if e.business:
+        lines += [f"▼どんな会社？\n{e.business}", ""]
+    lines.append("▼働く環境")
+    lines.append(f"・平均年収 {_man(e.salary)}")
+    if e.tenure:
+        lines.append(f"・平均勤続 {e.tenure:g}年")
     if e.age:
         lines.append(f"・平均年齢 {e.age:g}歳")
     if e.female_managers is not None:
         lines.append(f"・女性管理職 {e.female_managers:.0%}")
     if e.male_leave is not None:
         lines.append(f"・男性育休 {e.male_leave:.0%}")
-    lines += ["", f"{fy_label(e.fy_end)} 有価証券報告書より。{credit_short}",
-              "※就職・転職先の候補としての紹介です。株式の売買を勧めるものではありません",
+    items = recruit_items(e)
+    if items:
+        lines += ["", "▼採用情報"] + [f"・{k}：{v}" for k, v in items]
+    lines += ["", f"{fy_label(e.fy_end)} 有価証券報告書より。{credit_short}"]
+    if items:
+        lines.append(f"採用情報は{e.recruit.get('checked', '')}時点の同社採用ページより")
+    lines += ["※就職・転職先の候補としての紹介です。株式の売買を勧めるものではありません",
               "#隠れ優良企業 #就活 #28卒 #転職"]
     return "\n".join(lines)
 
 
 def card_data(e: Employer, rank: int) -> dict:
     """画像カード（make_cards.js）用のデータ。"""
-    stats = [("平均年収", f"{e.salary / 10_000:,.0f}万円"), ("平均勤続", f"{e.tenure:g}年")]
-    if e.age:
+    stats = [("平均年収", _man(e.salary))]
+    if e.tenure:
+        stats.append(("平均勤続", f"{e.tenure:g}年"))
+    r = e.recruit
+    if r.get("annual_holidays"):
+        v = r["annual_holidays"]
+        stats.append(("年間休日", f"{v}日" if isinstance(v, int) else str(v)))
+    latest, _ = starting_salary_lines(r)
+    if latest:
+        stats.append(("初任給", latest.split("（")[0]))
+    if len(stats) < 4 and e.age:
         stats.append(("平均年齢", f"{e.age:g}歳"))
-    stats.append(("従業員", f"{e.employees:,}人"))
+    if len(stats) < 4:
+        stats.append(("従業員", f"{e.employees:,}人"))
     extra = []
-    if e.female_managers is not None:
-        extra.append(f"女性管理職 {e.female_managers:.0%}")
+    if r.get("long_holidays"):
+        extra.append(str(r["long_holidays"]))
+    if r.get("bonus"):
+        extra.append(f"賞与 {r['bonus']}")
     if e.male_leave is not None:
         extra.append(f"男性育休 {e.male_leave:.0%}")
-    if e.equity_ratio is not None:
-        extra.append(f"自己資本比率 {e.equity_ratio:.0%}")
-    return {"rank": rank, "name": e.name, "industry": e.industry, "stats": stats, "extra": extra,
-            "period": fy_label(e.fy_end)}
+    if e.female_managers is not None:
+        extra.append(f"女性管理職 {e.female_managers:.0%}")
+    business = e.business if len(e.business) <= 90 else e.business[:88] + "…"
+    return {"rank": rank, "name": e.name, "industry": e.industry, "business": business,
+            "stats": stats[:4], "extra": extra[:4], "period": fy_label(e.fy_end),
+            "recruit_source": f"採用情報：{r.get('checked', '')}時点の同社採用ページより" if r else ""}

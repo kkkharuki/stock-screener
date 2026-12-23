@@ -1,4 +1,4 @@
-"""隠れ優良企業（上場・中小中堅）を、有価証券報告書の従業員データから探す。
+"""隠れ優良企業（上場・中小中堅）のリストを、有価証券報告書の従業員データから作る（点数は付けない）。
 
 使い方:
   # まず50社だけ試す（初回は書類一覧の確認に約7分＋1社1秒）
@@ -10,7 +10,11 @@
   # API キーなしで出力の形を見る（架空のサンプル企業）
   python find_employers.py --demo
 
-出力: output/employers/ranking.md, ranking.csv, posts.md（X / Instagram 用の文案）, cards.json
+採用情報（年間休日・大型休暇・初任給とその推移・賞与・職種・選考の流れ）は有報に無いため、
+各社の採用ページで確認して data/employer_notes.toml に書くと、リスト・投稿文・画像に入ります。
+
+出力: output/employers/list.md（一覧と会社ごとの詳細）, list.csv, research.md（未調査の項目）,
+      posts.md（X / Instagram 用の文案）, cards.json
 画像: node make_cards.js output/employers/cards.json（上位10社の Instagram 用カード。Playwright が必要）
 """
 from __future__ import annotations
@@ -31,9 +35,16 @@ def demo_employers() -> list[employers.Employer]:
     E = employers.Employer
     return [
         E("0001", "サンプル精機（架空）", "精密機器", "2026-03-31", employees=420, salary=7_820_000, age=41.2,
-          tenure=17.5, female_managers=0.12, male_leave=0.85, roe=0.13, equity_ratio=0.72),
+          tenure=17.5, female_managers=0.12, male_leave=0.85, roe=0.13, equity_ratio=0.72,
+          business="半導体製造装置向けの精密測定機器を開発・製造しています。主力の膜厚測定装置は国内外の半導体メーカーに採用されています。",
+          recruit={"annual_holidays": 125, "long_holidays": "夏季・年末年始 各9連休", "bonus": "年2回（昨年度実績 5.2か月分）",
+                   "starting_salary": {"2024": 235000, "2025": 250000, "2026": 265000},
+                   "jobs": ["機械設計", "ソフトウェア開発", "技術営業"],
+                   "selection": ["エントリーシート", "適性検査", "一次面接", "最終面接", "内定"],
+                   "source": "https://example.com/recruit（架空）", "checked": "2026-12-23"}),
         E("0002", "サンプル化学（架空）", "化学", "2026-03-31", employees=310, salary=7_100_000, age=39.8,
-          tenure=15.1, roe=0.09, equity_ratio=0.65),
+          tenure=15.1, roe=0.09, equity_ratio=0.65,
+          business="自動車部品向けの機能性樹脂を製造しています。"),
         E("0003", "サンプル物流（架空）", "陸運業", "2026-03-31", employees=850, salary=5_600_000, age=44.0,
           tenure=12.0, female_managers=0.05, roe=0.07, equity_ratio=0.45),
         E("0004", "サンプルHD（架空）", "情報・通信業", "2026-03-31", employees=25, employees_consol=900,
@@ -45,11 +56,12 @@ def demo_employers() -> list[employers.Employer]:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="隠れ優良企業ランキング")
+    ap = argparse.ArgumentParser(description="隠れ優良企業リスト")
     ap.add_argument("--config", type=Path, default=ROOT / "config.toml")
     ap.add_argument("--out", type=Path, default=ROOT / "output")
     ap.add_argument("--limit", type=int, help="読み込む有報の数の上限（お試し用）")
     ap.add_argument("--demo", action="store_true", help="架空のサンプル企業で出力を確認する（API キー不要）")
+    ap.add_argument("--notes", type=Path, default=ROOT / "data/employer_notes.toml", help="採用情報のメモ")
     args = ap.parse_args()
 
     cfg = tomllib.loads(args.config.read_text(encoding="utf-8"))
@@ -72,14 +84,17 @@ def main() -> int:
             return 1
         employers.save_csv(emps, out / "all.csv")
 
-    ranked = employers.score_all(emps, {k: ec[k] for k in employers.DEFAULTS if k in ec})
+    if not args.demo:
+        employers.apply_recruit_notes(emps, employers.load_recruit_notes(args.notes))
+    ranked = employers.select(emps, {k: ec[k] for k in employers.DEFAULTS if k in ec})
     if not ranked:
         print("条件に合う会社がありません（config.toml の [employers] を見直してください）", file=sys.stderr)
         return 1
     top = ranked[: ec.get("top_n", 30)]
-    employers.save_csv(ranked, out / "ranking.csv")
+    employers.save_csv(ranked, out / "list.csv")
     credit = edinet.attribution(author)
-    employers.write_markdown(ranked, out / "ranking.md", credit, len(top))
+    employers.write_markdown(ranked, out / "list.md", credit, len(top))
+    employers.write_research_sheet(ranked, out / "research.md", len(top))
     posts = ["# 投稿の文案（公開前に必ず元の有報で数字を確認してください）", ""]
     for e in top:
         posts += [f"## {e.name}", "", f"書類: https://disclosure2.edinet-fsa.go.jp/（書類管理番号 {e.doc_id}）"
@@ -88,8 +103,8 @@ def main() -> int:
     cards = {"author": author, "items": [employers.card_data(e, i) for i, e in enumerate(top[:10], 1)]}
     (out / "cards.json").write_text(json.dumps(cards, ensure_ascii=False, indent=1), encoding="utf-8")
 
-    print((out / "ranking.md").read_text(encoding="utf-8"))
-    print(f"→ {out / 'ranking.csv'}, {out / 'posts.md'}")
+    print((out / "list.md").read_text(encoding="utf-8"))
+    print(f"→ {out / 'list.csv'}, {out / 'posts.md'}, 未調査の項目: {out / 'research.md'}")
     print(f"→ 画像を作るには: node make_cards.js {out / 'cards.json'}")
     return 0
 
