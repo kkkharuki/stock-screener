@@ -788,7 +788,7 @@ def card_data(e: Employer, rank: int, logo: str = "") -> dict:
     selection = r.get("selection") or []
     page3 = {
         "stats": stats[:6],
-        "chips": [_clip(c, 26) for c in chips[:6]],
+        "chips": [_clip(c, 30) for c in chips[:6]],
         "welfare": [_clip(wname, 20), _clip(wdetail, 64)] if wname else [],
         "jobs": job_rows(job_list(r)),
         "selection": [_clip(str(x), 10) for x in (selection if isinstance(selection, list) else [selection])][:6],

@@ -81,6 +81,7 @@ h2 { font-size: 26px; color: #1f4fbf; margin: 30px 0 12px; }
 .jobs { font-size: 26px; }
 .flow { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .flow .step { background: #fff; border: 2px solid #1f4fbf; color: #1f4fbf; border-radius: 10px; padding: 8px 14px; font-size: 22px; }
+.flow.tight { gap: 5px; } .flow.tight .step { font-size: 19px; padding: 6px 9px; } .flow.tight .arrow { font-size: 16px; }
 .flow .arrow { color: #8a94a8; font-size: 22px; }
 .empty { font-size: 22px; color: #8a94a8; }
 .foot { margin-top: auto; font-size: 18px; color: #6b7487; line-height: 1.55; }
@@ -167,6 +168,7 @@ function page3(it) {
   const stats = p.stats.map(([k, v]) => `<div class="stat"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join('');
   const chips = p.chips.map(c => `<span>${esc(c)}</span>`).join('');
   const flow = p.selection.map(s => `<span class="step">${esc(s)}</span>`).join('<span class="arrow">▶</span>');
+  const flowCls = p.selection.length > 5 ? 'flow tight' : 'flow';
   const jobs = p.jobs.map(([n, d]) => `<div class="job"><div class="n">${esc(n)}</div><div class="d">${esc(d || '—')}</div></div>`).join('');
   const empty = '<span class="empty">採用ページで確認してください</span>';
   return `${header(it, 3)}
@@ -174,7 +176,7 @@ function page3(it) {
     ${chips ? `<div class="chips">${chips}</div>` : ''}
     ${p.welfare.length ? `<div class="welfare"><span class="n">★ ${esc(p.welfare[0])}</span><span class="d">${esc(p.welfare[1])}</span></div>` : ''}
     <h2>募集職種と仕事内容</h2><div class="box">${jobs || empty}</div>
-    <h2>選考の流れ</h2><div class="box">${flow ? `<div class="flow">${flow}</div>` : empty}</div>
+    <h2>選考の流れ</h2><div class="box">${flow ? `<div class="${flowCls}">${flow}</div>` : empty}</div>
     ${foot(it)}`;
 }
 

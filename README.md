@@ -170,4 +170,4 @@ node make_cards.js output/employers/cards.json   # Instagram 用画像（1080×1
 ### 1社だけ手で作る（API キーなし）
 
 有報の PDF（EDINET）と採用ページを見て `data/manual/<証券コード>_<名前>.toml` に書けば、その1社の画像と投稿文を作れます。
-例：`python find_employers.py --manual data/manual/6432_takeuchi.toml` → `output/employers_manual/`
+例：`python find_employers.py --manual data/manual/6432_takeuchi.toml` → `output/employers_manual/6432_takeuchi/`

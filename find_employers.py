@@ -82,7 +82,9 @@ def main() -> int:
     cfg = tomllib.loads(args.config.read_text(encoding="utf-8"))
     ec = cfg.get("employers", {})
     author = cfg.get("publish", {}).get("author", "作成者")
-    out = args.out / ("employers_demo" if args.demo else "employers_manual" if args.manual else "employers")
+    out = args.out / ("employers_demo" if args.demo else "employers")
+    if args.manual:                      # 1社ずつ別のフォルダに出す（output/employers_manual/6490_pillar/）
+        out = args.out / "employers_manual" / args.manual.stem
     out.mkdir(parents=True, exist_ok=True)
 
     if args.demo:
