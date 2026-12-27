@@ -669,7 +669,7 @@ def highlights(e: Employer, n: int = 3) -> list[tuple[str, str]]:
     h = r.get("annual_holidays")
     if isinstance(h, int) and h >= 120:
         cands.append((h / 120, "年間休日", f"{h}日"))
-    t = str(r.get("transfer", ""))
+    t = str(r.get("transfer", "")).partition("（")[0]   # かっこ内の補足（「海外転勤はなし」など）は見ない
     if t and ("なし" in t or "無し" in t):
         cands.append((1.15, "転勤", "原則なし" if "原則" in t else "なし"))
     if e.tenure and e.tenure >= 15:

@@ -272,3 +272,11 @@ def test_recommend_separates_posting_facts_from_own_view():
     r["recommend"]["licenses_basis"] = "募集要項"
     assert employers.recommend_lines(r)[1].startswith("歓迎・必要な資格（募集要項）")
     assert employers.recommend_lines({}) == []
+
+
+def test_transfer_note_in_brackets_is_not_no_transfer():
+    # 「あり（海外への転勤はなし）」を「転勤なし」と読まない
+    e = mk("A", 7_850_000, 14.8, recruit={"transfer": "あり（全国。海外への転勤はなし）"})
+    assert all(k != "転勤" for k, _ in employers.highlights(e, 4))
+    p3 = employers.card_data(e, 1)["pages"][2]
+    assert ("転勤", "あり") in p3["stats"]
